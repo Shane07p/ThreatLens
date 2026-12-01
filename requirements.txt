@@ -14,8 +14,8 @@
 # ── Phase 1 — ATT&CK ingestion ────────────────────────────────────────────────
 stix2>=3.0.1                  # MITRE's own STIX 2.1 parser
 psycopg[binary]>=3.3.8          # Postgres driver
-SQLAlchemy>=2.1.8               # connection/engine management, not the ORM
-typer>=0.29.0                   # CLI
+SQLAlchemy>=2.1.9               # connection/engine management, not the ORM
+typer>=0.29.2                   # CLI
 python-dotenv>=1.2.4            # .env loading
 
 # ── Phase 2 — CVE ingestion + mappings bridge ────────────────────────────────
@@ -24,7 +24,7 @@ tenacity>=9.2.1                 # backoff on NVD 403/503
 
 # ── Phase 3 — vector baseline ────────────────────────────────────────────────
 # Pulls in torch (~2 GB). CPU-only is fine; no GPU is used anywhere.
-sentence-transformers>=6.2.0    # BAAI/bge-small-en-v1.5, 384-dim
+sentence-transformers>=6.3.0    # BAAI/bge-small-en-v1.5, 384-dim
 pgvector>=0.5.1                 # Python bindings for the pgvector column type
 
 # ── Phase 4 — hybrid retrieval + reranking ───────────────────────────────────
@@ -47,7 +47,7 @@ langchain-anthropic>=1.7.10      # Claude (default provider)
 # ── Development ──────────────────────────────────────────────────────────────
 pytest>=9.2.0
 pytest-timeout>=2.3
-ruff>=0.17.4
+ruff>=0.17.6
 
 # ── Not dependencies, but required to run the project ────────────────────────
 # Python 3.12          — see .python-version

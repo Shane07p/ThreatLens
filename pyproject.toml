@@ -9,11 +9,11 @@ dependencies = [
     "pgvector>=0.5.1",
     "psycopg[binary]>=3.3.8",
     "python-dotenv>=1.2.4",
-    "sentence-transformers>=6.2.0",
-    "sqlalchemy>=2.1.8",
+    "sentence-transformers>=6.3.0",
+    "sqlalchemy>=2.1.9",
     "stix2>=3.0.2",
     "tenacity>=9.2.1",
-    "typer>=0.29.0",
+    "typer>=0.29.2",
 ]
 
 [project.scripts]
@@ -34,15 +34,15 @@ exclude = ["**/AGENTS.md"]
 
 [dependency-groups]
 dev = [
-    "diff-cover>=11.0.3",
-    "hypothesis>=6.170.15",
+    "diff-cover>=11.0.4",
+    "hypothesis>=6.170.17",
     "mutmut>=3.8.1",
     "mypy>=2.4.1",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "pytest-timeout>=2.3",
-    "ruff>=0.17.4",
+    "ruff>=0.17.6",
 ]
 
 [tool.pytest.ini_options]
