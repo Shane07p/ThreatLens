@@ -435,3 +435,37 @@ graph.
   the graph is measured against the best text-only system.
 - About twice the evaluation work. Table 2 needs the answer and citation layer (#63, #64)
   before it can be filled.
+
+---
+
+### D23 — RLHF and knowledge trees: only the parts that need no fine-tuning or LLM-built index
+
+**Spec says:** no fine-tuning, no GPU (spec "Deliberately NOT needed"). Both were proposed as
+additions.
+
+**We do:**
+
+- **Knowledge graph and knowledge tree:** both already exist. The graph is the product. The
+  tactic → technique → sub-technique tree is stored as `BELONGS_TO` and `SUBTECHNIQUE_OF`.
+  The only missing piece is *using* the tree: a parent-level Hit@k reported beside the
+  strict one, never in its place, and tree-grouped output (#93).
+- **RLHF:** only the human-feedback half. Analysts rate answers. The ratings supply the
+  human-labelled sample for semantic support (#76), and pairwise preferences on **dev
+  queries only** choose among retrieval settings, which are then frozen into `config.py`
+  (#92). No model weights change.
+- **Not doing:** reward models, PPO, DPO or any fine-tuning; RAPTOR-style trees of
+  LLM-written summaries.
+
+**Why:** fine-tuning breaks the spec's no-GPU, no-fine-tuning line, and a trained model
+would undercut what the project shows: deterministic retrieval with cited sources. LLM
+summary nodes put model output into the index, so configs A–D would no longer be
+deterministic or reproducible offline, and `ingest/` and `retrieval/` would need an LLM.
+Both feedback uses keep A–D deterministic, because tuned values are frozen constants
+chosen on dev data.
+
+**Consequences:**
+- #92 and #93 are optional and start only after the Release milestone, together with #89–#91.
+- Feedback on a held-out CVE is refused when it is written, so the human loop cannot tune
+  against the holdout.
+- Real RLHF or fine-tuning would need a new decision amending the spec first. It is not
+  planned.
