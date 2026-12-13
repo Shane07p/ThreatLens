@@ -469,3 +469,55 @@ chosen on dev data.
   against the holdout.
 - Real RLHF or fine-tuning would need a new decision amending the spec first. It is not
   planned.
+
+---
+
+### D24 — Table 2 is also scored without an LLM, on multi-hop questions
+
+**Spec says:** one ablation table. D22 split it into link prediction (Table 1) and answering
+over known links (Table 2), with Table 2 scored by `path_correct` and `groundedness` once
+generation exists.
+
+**We do:** add a fixed set of multi-hop questions built from observed edges: the mitigations,
+actor groups and tactics reachable from a CVE through its techniques (#95). Rows A–D are
+scored on it with the same Hit@k, Recall@k and MRR as Table 1. No LLM is involved.
+
+**Why:** Table 1 is the task where the graph can help least. A held-out CVE has no edges, so
+the graph can only re-rank what text search proposes, and a loss there says little about
+the project's actual thesis: that graph retrieval wins on relational, multi-hop questions.
+Until now, nothing measured that thesis before generation (#63, #64) existed.
+
+**Consequences:**
+- The gold answers come from the same MITRE relationships the graph is built from. The claim
+  is limited to "graph retrieval finds relational answers vector search misses", and the
+  README says so.
+- `CHAINS_TO` never contributes to a gold answer, because it is inferred (D19).
+- Questions keep their CVE's split. Tuning uses dev questions, and reported numbers use
+  holdout-CVE questions.
+
+---
+
+### D25 — v1 is a measured study: the agent loop moves to after release
+
+**Spec says:** a Graph-RAG threat-intelligence agent, rows A–E.
+
+**We do:**
+- The README presents ThreatLens as a measured study of when graph retrieval beats vector
+  RAG, built on threat intelligence.
+- The agent re-query loop (#51) moves to after the Release milestone, and row E is
+  recorded as **not run** for v1. Cited answers (#62, #63, #64) stay, because Table 2 needs
+  them.
+- Every row is reported on both the full ground truth and the impact-only subset.
+- Row A has a due date: 10 January 2027.
+
+**Why:** as a product, ThreatLens would compete with MITRE's own tools and lose. As a study it
+is original, and any honest outcome is a result. The agent adds cost, an LLM dependency and
+evaluation complexity, and it doesn't support the core claim. The phase plan already ranked
+it the first thing to cut. 770 of the 1,682 ground-truth pairs are `Uncategorized` (D21), so a
+gain that appears only on the full set has to be visible as such. The main branch went from
+18 November to mid-December without a measured number, so the first number gets a date.
+
+**Consequences:**
+- The README intro no longer promises to predict "what an attacker does next". That rests on
+  inferred `CHAINS_TO` edges, which D19 says must not be presented as observed sequences.
+- The roadmap (#56) lists #51 under optional work. Reviving it needs rows A–D measured first.
