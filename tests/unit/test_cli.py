@@ -576,3 +576,47 @@ def test_show_command_database_error(mock_get_engine):
     result = runner.invoke(app, ["show", "T1190"])
     assert result.exit_code == 1
     assert "Database error" in result.output or "threatlens db init" in result.output
+
+
+def test_fetch_attack_on_a_clean_clone_leaves_the_manifest_untouched_when_the_hash_differs(
+    tmp_path, monkeypatch
+):
+    """A fresh download whose hash differs from the pin must fail loudly and change nothing:
+    committing the rewritten manifest by accident would make every number measured on the
+    pinned release unreproducible."""
+    import hashlib
+
+    raw_dir = tmp_path / "raw"
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps({"enterprise-attack.json": {"sha256": hashlib.sha256(b"v19.2").hexdigest()}}),
+        encoding="utf-8",
+    )
+    before = manifest.read_text(encoding="utf-8")
+    monkeypatch.setattr("threatlens.cli._get_data_paths", lambda: (raw_dir, manifest))
+
+    class _Response:
+        status_code = 200
+        headers: dict = {}
+
+        def raise_for_status(self) -> None:
+            pass
+
+        def iter_bytes(self):
+            yield b"v20.0"
+
+    class _Stream:
+        def __enter__(self):
+            return _Response()
+
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setattr("httpx.stream", lambda method, url, **kwargs: _Stream())
+
+    result = runner.invoke(app, ["fetch", "attack"])
+
+    assert result.exit_code == 1
+    assert "sha256" in result.output
+    assert manifest.read_text(encoding="utf-8") == before
+    assert not (raw_dir / "enterprise-attack.json").exists()

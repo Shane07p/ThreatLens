@@ -1143,3 +1143,87 @@ def test_fetch_scoped_nvd_auto_creates_rate_limiter(tmp_path):
     assert dest.exists()
     assert res["fetched_cve_count"] == 1
     assert res["requested_cve_count"] == 1
+
+
+@pytest.mark.parametrize("url_name", ["ATTACK_URL", "MAPPINGS_URL"])
+def test_snapshot_urls_are_pinned_to_a_commit(url_name):
+    """A URL on a branch serves whatever upstream publishes next, so a clean clone could
+    not reproduce the pinned snapshot. Even a versioned file name is not enough: MITRE
+    published two different `enterprise-attack-19.2.json` files under the same name."""
+    import re
+
+    from threatlens.ingest import fetch
+
+    url = getattr(fetch, url_name)
+    assert "/master/" not in url
+    assert re.search(r"/[0-9a-f]{40}/", url), f"{url_name} is not pinned to a commit: {url}"
+
+
+def _pin(manifest: Path, name: str, content: bytes) -> str:
+    """Write a manifest that pins `name` to the sha256 of `content`; return its text."""
+    manifest.write_text(
+        json.dumps({name: {"sha256": hashlib.sha256(content).hexdigest()}}), encoding="utf-8"
+    )
+    return manifest.read_text(encoding="utf-8")
+
+
+def test_fetch_url_refuses_a_download_that_differs_from_the_pin(tmp_path, mock_httpx_stream):
+    """On a clean clone there is no file to refuse to overwrite, so the pinned hash is the
+    only thing that can stop a newer upstream file from silently replacing the snapshot."""
+    dest = tmp_path / "raw" / "snap.json"
+    manifest = tmp_path / "manifest.json"
+    before = _pin(manifest, dest.name, b"pinned bytes")
+    mock_httpx_stream([b"newer upstream bytes"])
+
+    with pytest.raises(ValueError, match="sha256"):
+        fetch_url("https://example/snap.json", dest, manifest_path=manifest)
+
+    assert not dest.exists()
+    assert manifest.read_text(encoding="utf-8") == before
+    assert _find_temp_files(dest.parent) == []
+
+
+def test_fetch_url_refuses_a_changed_existing_snapshot_that_differs_from_the_pin(
+    tmp_path, mock_httpx_stream
+):
+    """The existing file stays byte-for-byte when the new download does not match the pin."""
+    dest = tmp_path / "snap.json"
+    dest.write_bytes(b"pinned bytes")
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps(
+            {dest.name: {"sha256": hashlib.sha256(b"pinned bytes").hexdigest(), "etag": "v1"}}
+        ),
+        encoding="utf-8",
+    )
+    mock_httpx_stream([b"newer upstream bytes"])
+
+    with pytest.raises(ValueError, match="sha256"):
+        fetch_url("https://example/snap.json", dest, manifest_path=manifest)
+
+    assert dest.read_bytes() == b"pinned bytes"
+
+
+def test_fetch_url_accepts_a_download_that_matches_the_pin(tmp_path, mock_httpx_stream):
+    dest = tmp_path / "snap.json"
+    manifest = tmp_path / "manifest.json"
+    _pin(manifest, dest.name, b"pinned bytes")
+    mock_httpx_stream([b"pinned ", b"bytes"])
+
+    res = fetch_url("https://example/snap.json", dest, manifest_path=manifest)
+
+    assert dest.read_bytes() == b"pinned bytes"
+    assert res["sha256"] == hashlib.sha256(b"pinned bytes").hexdigest()
+
+
+def test_fetch_url_force_replaces_the_pin(tmp_path, mock_httpx_stream):
+    """--force is the one deliberate way to move a snapshot to new upstream bytes."""
+    dest = tmp_path / "snap.json"
+    manifest = tmp_path / "manifest.json"
+    _pin(manifest, dest.name, b"pinned bytes")
+    mock_httpx_stream([b"newer upstream bytes"])
+
+    res = fetch_url("https://example/snap.json", dest, force=True, manifest_path=manifest)
+
+    assert dest.read_bytes() == b"newer upstream bytes"
+    assert res["sha256"] == hashlib.sha256(b"newer upstream bytes").hexdigest()

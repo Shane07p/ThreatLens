@@ -25,14 +25,18 @@ from threatlens.ingest.mappings import read_mappings_rows
 
 logger = logging.getLogger(__name__)
 
+# Pinned to upstream commits, never a branch: on a clean clone a branch URL downloads
+# whatever was published since, and the snapshot stops being reproducible. A versioned
+# file name is not enough on its own — attack-stix-data published two different
+# enterprise-attack-19.2.json files, and only this commit's matches data/manifest.json.
 ATTACK_URL = (
     "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/"
-    "master/enterprise-attack/enterprise-attack.json"
+    "6cda5ad8462c79e14fbb872f4e09059b18e0cfc4/enterprise-attack/enterprise-attack-19.2.json"
 )
 
 MAPPINGS_URL = (
     "https://raw.githubusercontent.com/center-for-threat-informed-defense/"
-    "attack_to_cve/master/Att%26ckToCveMappings.csv"
+    "attack_to_cve/191e87005a51be1e28983b0fa64adcb367e9aa30/Att%26ckToCveMappings.csv"
 )
 
 CISA_KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
@@ -304,24 +308,30 @@ def fetch_url(
     metadata is available. Verifies Content-Length header if supplied by the server.
     Retries up to 3 times on transient network errors or 5xx HTTP server responses.
 
+    When the manifest pins a sha256 for dest, a download with different bytes is refused
+    before it replaces anything, unless force is True: --force is the one deliberate way
+    to move a snapshot to new upstream bytes.
+
     Raises FileExistsError if the destination file exists and force is False.
-    Raises ValueError if downloaded size differs from Content-Length header.
+    Raises ValueError if downloaded size differs from Content-Length header, or if the
+    downloaded sha256 differs from the manifest's pin and force is False.
     Raises httpx.HTTPStatusError if HTTP request fails with a non-2xx/304 status code.
     Returns a dict with url, sha256 checksum, file size in bytes, etag, and last_modified.
     """
     headers: dict[str, str] = {}
 
+    cached_entry: dict = {}
+    if manifest_path and manifest_path.exists():
+        with suppress(json.JSONDecodeError):
+            manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            cached_entry = manifest_data.get(dest.name, {})
+    pinned_sha256 = None if force else cached_entry.get("sha256")
+
     if dest.exists() and not force:
-        if manifest_path and manifest_path.exists():
-            try:
-                manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
-                cached_entry = manifest_data.get(dest.name, {})
-                if "etag" in cached_entry:
-                    headers["If-None-Match"] = cached_entry["etag"]
-                if "last_modified" in cached_entry:
-                    headers["If-Modified-Since"] = cached_entry["last_modified"]
-            except json.JSONDecodeError:
-                pass
+        if "etag" in cached_entry:
+            headers["If-None-Match"] = cached_entry["etag"]
+        if "last_modified" in cached_entry:
+            headers["If-Modified-Since"] = cached_entry["last_modified"]
         if not headers:
             raise FileExistsError(f"{dest} already exists; pass --force to re-download")
 
@@ -366,9 +376,11 @@ def fetch_url(
             last_modified = response.headers.get("last-modified")
 
             downloaded_bytes = 0
+            digest = hashlib.sha256()
             with _atomic_write_path(dest) as tmp_path, open(tmp_path, "wb") as fh:
                 for chunk in response.iter_bytes():
                     fh.write(chunk)
+                    digest.update(chunk)
                     downloaded_bytes += len(chunk)
                     if progress_callback:
                         progress_callback(len(chunk), expected_bytes)
@@ -378,10 +390,16 @@ def fetch_url(
                         f"Downloaded size ({downloaded_bytes} bytes) does not match "
                         f"Content-Length header ({expected_bytes} bytes)"
                     )
+                if pinned_sha256 is not None and digest.hexdigest() != pinned_sha256:
+                    raise ValueError(
+                        f"Downloaded sha256 {digest.hexdigest()} does not match the "
+                        f"sha256 {pinned_sha256} pinned for {dest.name} in the manifest; "
+                        "pass --force to replace the pinned snapshot"
+                    )
 
             res = {
                 "url": url,
-                "sha256": sha256_file(dest),
+                "sha256": digest.hexdigest(),
                 "bytes": dest.stat().st_size,
             }
             if etag:
