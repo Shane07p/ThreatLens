@@ -1,9 +1,14 @@
 # ThreatLens
 
-A Graph-RAG threat-intelligence agent. Give it a security finding — a CVE, an ATT&CK
-technique, a plain-English question — and it traces the whole picture: what the attack is,
-how it's exploited, what an attacker does next, who uses it, and how to defend. Every claim
-carries a citation.
+A measured study of when graph retrieval beats vector RAG, built as a threat-intelligence
+CLI. The same questions are answered by vector search, hybrid search, graph traversal and
+reranking, each configuration differing from the last by one component. The results are
+reported with n and confidence intervals, including any configuration where the graph does
+not help.
+
+Give it a security finding — a CVE, an ATT&CK technique, a plain-English question — and it
+traces the whole picture: what the attack is, how it's exploited, who uses it, and how to
+defend. Every claim carries a citation.
 
 > **Status: in development.** The ATT&CK graph (MITRE ATT&CK Enterprise **v19.2**, sha256
 > `dc1639caa550…`, pinned in [data/manifest.json](data/manifest.json)), traversal, and CVE

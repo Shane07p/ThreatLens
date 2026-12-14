@@ -28,8 +28,9 @@ Rules, non-negotiable:
 
 Ground truth is every technique in any of the four mapping columns (decisions.md D21):
 **822 CVEs and 1,682 CVE→technique pairs**, so the holdout is about **164 CVEs**. Each
-holdout technique keeps the column it came from, so every number can also be reported on
-the impact-only subset (373 CVEs) as a robustness check. Small either way. **Report n and a
+holdout technique keeps the column it came from. Every row is reported twice, side by side:
+on the full ground truth and on the impact-only subset (373 CVEs), so a gain that exists only
+on `Uncategorized` labels is visible as such (D25). Small either way. **Report n and a
 95% Wilson interval on every accuracy number.** A 6-point gap on n=164 may not be a gap.
 
 ## Two tasks, two tables
@@ -41,12 +42,23 @@ The evaluation measures two different things, and they are never mixed in one ta
 techniques it enables. Under `--eval-mode` the CVE's `ENABLES` edges are gone, so no
 configuration can read the answer off the graph; graph configurations may only use the
 graph to expand and re-rank candidates the text retrieval proposed. Scored with `recall@k`
-and `mrr` against the holdout labels. This table carries the headline number.
+and `mrr` against the holdout labels. Together with Table 2's multi-hop questions, this
+table carries the headline result (D24).
 
 **Table 2 — answering over known links.** Given a question about a CVE whose links are in
 the graph, return the chain (technique → tactic → mitigation, and the actors that use the
 technique) with citations. Scored with `path_correct` and `groundedness`. This measures
 whether the answer is complete and checkable, not whether a missing link can be guessed.
+
+Table 2 is also scored **without an LLM** on a fixed set of multi-hop questions (D24):
+"which mitigations address the techniques CVE-X enables", "which groups use them", "which
+tactics they reach". The gold answer is the set of nodes at the end of that path, built over
+observed edges only (never `CHAINS_TO`). Rows A–D are scored with the same Hit@k, Recall@k
+and MRR as Table 1, per template and combined. Questions keep their CVE's split. Tuning uses
+dev questions; reported numbers use holdout-CVE questions. The gold answers come from the
+same MITRE relationships the graph is built from, so the claim this supports is "graph
+retrieval finds relational answers vector search misses", not "the graph discovers new
+knowledge".
 
 Held constant across every row of a table: the query text and the anchor-resolution step.
 A row changes exactly one component, so a gap can be attributed to that component alone.
