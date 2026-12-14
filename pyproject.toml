@@ -5,15 +5,15 @@ description = "A Graph-RAG threat-intelligence agent over the MITRE ATT&CK / CVE
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "httpx>=0.28.1",
+    "httpx>=0.29.0",
     "pgvector>=0.5.1",
     "psycopg[binary]>=3.3.9",
     "python-dotenv>=1.2.4",
-    "sentence-transformers>=6.2.0",
-    "sqlalchemy>=2.1.8",
+    "sentence-transformers>=6.3.0",
+    "sqlalchemy>=2.1.10",
     "stix2>=3.0.2",
     "tenacity>=9.2.1",
-    "typer>=0.29.0",
+    "typer>=0.29.3",
 ]
 
 [project.scripts]
@@ -34,15 +34,15 @@ exclude = ["**/AGENTS.md"]
 
 [dependency-groups]
 dev = [
-    "diff-cover>=11.0.3",
-    "hypothesis>=6.170.15",
-    "mutmut>=3.8.1",
+    "diff-cover>=11.0.5",
+    "hypothesis>=6.170.32",
+    "mutmut>=3.10.0",
     "mypy>=2.4.1",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "pytest-timeout>=2.3",
-    "ruff>=0.17.4",
+    "ruff>=0.17.6",
 ]
 
 [tool.pytest.ini_options]
