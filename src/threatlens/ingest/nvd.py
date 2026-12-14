@@ -224,6 +224,7 @@ def ingest_cves(
     sha256: str,
     conn: Connection,
     kev_ids: set[str] | None = None,
+    version: str | None = None,
 ) -> tuple[int, int]:
     """Parse the NVD snapshot and upsert CVE nodes into the graph.
 
@@ -231,6 +232,10 @@ def ingest_cves(
     by ``threatlens fetch nvd``.  Each record is parsed with `parse_cve_record`,
     and CVEs appearing in the CISA KEV catalog get ``attrs["kev"] = True`` —
     a genuine triage signal worth surfacing in answers.
+
+    ``version`` is recorded in ``ingest_runs`` as given: the snapshot's fetch date, or
+    None. The snapshot's own ``"version"`` field is the NVD API format, not a version
+    of this snapshot.
 
     Returns (node_count, kev_count).
     """
@@ -259,7 +264,7 @@ def ingest_cves(
         nodes.append(node)
 
     n_nodes = upsert_nodes(conn, nodes)
-    record_ingest_run(conn, "nvd", raw.get("version", "2.0"), sha256, n_nodes, 0)
+    record_ingest_run(conn, "nvd", version, sha256, n_nodes, 0)
 
     if skipped:
         log.info("skipped %d unusable CVE records", skipped)

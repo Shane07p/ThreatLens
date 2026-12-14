@@ -149,11 +149,18 @@ def upsert_edges(conn: Connection, edges: Iterable[Edge]) -> int:
 def record_ingest_run(
     conn: Connection,
     source: str,
-    version: str,
+    version: str | None,
     sha256: str,
     n_nodes: int,
     n_edges: int,
 ) -> int:
+    """Record one ingest run. `version` is None when the snapshot carries none.
+
+    Raises ValueError on an empty sha256: a run with no hash looks recorded but identifies
+    no bytes at all.
+    """
+    if not sha256:
+        raise ValueError(f"refusing to record a {source} ingest run without a sha256")
     return conn.execute(
         text("""
             INSERT INTO ingest_runs (source, version, sha256, node_count, edge_count)
