@@ -24,7 +24,7 @@ import logging
 
 from sqlalchemy.engine import Connection
 
-from threatlens.graph.store import record_ingest_run, replace_chain_edges
+from threatlens.graph.store import last_chain_run, record_ingest_run, replace_chain_edges
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +35,9 @@ SOURCE = "derived: actor co-occurrence"
 # score the single strongest pair 1.0 no matter how thin the evidence behind it, and
 # would move every weight in the graph whenever one new pair appeared.
 SATURATION_SHARED_ACTORS = 10
+
+# How a derivation records its threshold in the run log, so a refresh can read it back.
+_RUN_VERSION_PREFIX = "min_shared="
 
 
 def derive_chains(
@@ -59,7 +62,32 @@ def derive_chains(
         min_shared_actors = get_settings().min_shared_actors
 
     n_edges = replace_chain_edges(conn, min_shared_actors, saturation, SOURCE)
-    record_ingest_run(conn, "chains", f"min_shared={min_shared_actors}", "derived", 0, n_edges)
+    version = f"{_RUN_VERSION_PREFIX}{min_shared_actors}"
+    record_ingest_run(conn, "chains", version, "derived", 0, n_edges)
 
     log.info("derived %d CHAINS_TO edges at min_shared_actors=%d", n_edges, min_shared_actors)
     return n_edges
+
+
+def rederive_if_derived(conn: Connection) -> int | None:
+    """After an ATT&CK refresh, rebuild CHAINS_TO if it had been derived before.
+
+    Chains are computed from `USES` and `BELONGS_TO`, so a new release can make some stale
+    and justify others. They are rebuilt at the threshold they were last derived with, read
+    back from the run log, so a refresh never quietly changes what a chain means. If that
+    record cannot be read, the configured default is used.
+
+    A graph whose chains were never derived is left alone: deriving them is a deliberate
+    step (`threatlens ingest chains`), not a side effect of loading ATT&CK.
+
+    Returns the number of chains written, or None when none were derived before.
+    """
+    version = last_chain_run(conn)
+    if version is None:
+        return None
+    try:
+        threshold: int | None = int(version.removeprefix(_RUN_VERSION_PREFIX))
+    except ValueError:
+        log.warning("unreadable chain run version %r; using the configured threshold", version)
+        threshold = None
+    return derive_chains(conn, min_shared_actors=threshold)

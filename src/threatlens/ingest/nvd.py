@@ -225,16 +225,19 @@ def ingest_cves(
     conn: Connection,
     kev_ids: set[str] | None = None,
 ) -> tuple[int, int]:
-    """Parse the NVD snapshot and upsert CVE nodes into the graph.
+    """Parse the NVD snapshot and make the graph's CVE nodes match it.
 
     Reads ``nvd-scoped.json`` (format: ``{"vulnerabilities": [...]}``) produced
     by ``threatlens fetch nvd``.  Each record is parsed with `parse_cve_record`,
     and CVEs appearing in the CISA KEV catalog get ``attrs["kev"] = True`` —
     a genuine triage signal worth surfacing in answers.
 
+    A CVE the snapshot no longer has is removed, with its `ENABLES` edges. CVEs that
+    remain keep theirs.
+
     Returns (node_count, kev_count).
     """
-    from threatlens.graph.store import record_ingest_run, upsert_nodes
+    from threatlens.graph.store import record_ingest_run, replace_snapshot
 
     raw = json.loads(nvd_path.read_text(encoding="utf-8"))
     vulnerabilities = raw.get("vulnerabilities", [])
@@ -258,7 +261,9 @@ def ingest_cves(
 
         nodes.append(node)
 
-    n_nodes = upsert_nodes(conn, nodes)
+    n_nodes, _, removed, _ = replace_snapshot(conn, ["cve"], [], nodes, [])
+    if removed:
+        log.info("removed %d CVE nodes that this snapshot no longer has", removed)
     record_ingest_run(conn, "nvd", raw.get("version", "2.0"), sha256, n_nodes, 0)
 
     if skipped:

@@ -26,10 +26,12 @@ time. (LLM provider calls are a separate concern and belong to `llm/`.)
   losses when 2 objects were actually lost.
 - **A missing value is `None`.** A missing CVSS score, version, or tactic position stays
   `None` — never `0.0`, `"1.0"`, or a sentinel index.
-- **Every write is an upsert.** Re-running the *same* snapshot must leave every count
-  unchanged. That is not the same as a correct refresh: upserting a newer snapshot never
-  removes an object that was revoked or dropped upstream, so stale nodes and their edges
-  survive. A refresh needs the old snapshot's rows removed, not just the new ones added.
+- **An ingest step replaces what it owns.** Write through `store.replace_snapshot`, naming
+  the node and edge kinds the step publishes (ATT&CK: its five node kinds and edge kinds;
+  NVD: `cve`; mappings: `ENABLES`). Plain upserts never remove anything, so a technique
+  revoked upstream would survive every refresh. Re-running the *same* snapshot must still
+  leave every count unchanged. Never delete another step's kinds, and never delete and
+  reinsert a surviving node: the cascade would take its embeddings and other steps' edges.
 - **Pin what you fetched.** A snapshot the graph depends on but nobody can identify later
   makes every number built on it unreproducible.
 
