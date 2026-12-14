@@ -132,6 +132,7 @@ def doctor_cmd(
     """Verify database connection, data paths, and Docker availability.
 
     Runs pre-flight system diagnostics and provides actionable remedy suggestions on failure.
+    Exits 1 if any check fails, with or without --json, so a script can rely on the code.
     """
     data_raw, manifest = _get_data_paths()
     checks: list[dict] = []
@@ -202,6 +203,8 @@ def doctor_cmd(
     if json_output:
         status_val = "ok" if overall_ok else "error"
         print(json.dumps({"status": status_val, "checks": checks}, indent=2))
+        if not overall_ok:
+            raise typer.Exit(code=1)
         return
 
     table = Table(title="ThreatLens Health Doctor", show_header=True, header_style="bold blue")
