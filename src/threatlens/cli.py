@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import subprocess
+import sys
 from pathlib import Path
 
 import typer
@@ -236,12 +237,13 @@ def db_init() -> None:
 
     try:
         init_schema(get_engine())
-        console.print("[green]✔ Schema applied successfully[/green]")
     except Exception as exc:
         err_console.print(f"[red]✖ Database schema init failed:[/red] {exc}")
         err_console.print("[yellow]Suggestion:[/yellow] Did you mean to start Postgres first?")
         err_console.print("            Run: docker compose up -d db")
         raise typer.Exit(code=1) from exc
+
+    console.print("[green]✔ Schema applied successfully[/green]")
 
 
 @fetch_app.callback(invoke_without_command=True)
@@ -946,6 +948,20 @@ def embed_cmd(
     console.print(
         f"[green]✔ Embedded[/green] {n_nodes} nodes → {n_chunks} chunks  (total in table: {total})"
     )
+
+
+def run() -> None:
+    """Console-script entry point for `threatlens`.
+
+    A stdout that cannot encode a character (on Windows, a piped or redirected stdout is
+    cp1252, which has no ✔ or →) would otherwise raise in the middle of a message, often
+    after the command's work is done, and turn a success into exit code 1. Unencodable
+    characters print as `?` instead. Python already opens stderr this leniently.
+    """
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        reconfigure(errors="replace")
+    app()
 
 
 def _guess_id(external_id: str) -> str:

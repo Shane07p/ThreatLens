@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.scripts]
-threatlens = "threatlens.cli:app"
+threatlens = "threatlens.cli:run"
 
 [build-system]
 requires = ["hatchling"]
