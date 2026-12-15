@@ -382,8 +382,8 @@ def test_bucket_never_exceeds_its_rate_over_a_long_run():
     bucket = TokenBucket(rate=5, per_seconds=30.0, clock=c.time, sleep=c.sleep)
     for _ in range(50):
         bucket.acquire()
-    # 50 requests at 5 per 30s needs at least 45 beyond the initial burst.
-    assert c.now >= (50 - 5) * (30.0 / 5) - 0.001
+    # 50 requests at one per 6s need 49 intervals between the first and the last.
+    assert c.now >= (50 - 1) * (30.0 / 5) - 0.001
 
 
 def test_bucket_is_deterministic_for_the_same_schedule():
@@ -397,13 +397,14 @@ def test_bucket_is_deterministic_for_the_same_schedule():
     assert run() == run()
 
 
-def test_tokens_never_exceed_the_burst_ceiling():
-    """A long idle period must not bank unlimited credit and then flood the API."""
+def test_a_long_idle_period_banks_only_one_request():
+    """A long idle period must not bank credit and then flood the API: after it, one
+    request goes out at once and the next waits a full interval."""
     c = FakeClock()
     bucket = TokenBucket(rate=5, per_seconds=30.0, clock=c.time, sleep=c.sleep)
+    bucket.acquire()
     c.now += 10_000.0
-    for _ in range(5):
-        bucket.acquire()
+    bucket.acquire()
     assert c.slept == []
     bucket.acquire()
-    assert len(c.slept) == 1
+    assert c.slept == pytest.approx([6.0])
