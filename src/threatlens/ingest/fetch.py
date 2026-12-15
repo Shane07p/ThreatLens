@@ -62,11 +62,17 @@ DEFAULT_NVD_WINDOW_SECONDS = 30.0
 
 
 class TokenBucket:
-    """Token-bucket rate limiter with per-API-key isolation and injectable clock.
+    """Paced rate limiter with per-API-key isolation and injectable clock.
 
     Rate limits requests to external services like the NVD API. When an API key is
     configured, NVD allows 50 requests per 30 seconds; without a key, it allows
     only 5 requests per 30 seconds. Exceeding the limit produces HTTP 403 errors.
+
+    NVD counts requests over any rolling window, so the bucket holds a single token:
+    requests go out at most one every ``per_seconds / rate`` seconds, and no window of
+    ``per_seconds`` ever contains more than ``rate`` of them. A bucket that held
+    ``rate`` tokens would allow a full burst plus the steady refill, nearly twice the
+    limit inside one window.
 
     Token states are tracked per API key to ensure key isolation.
 
@@ -119,7 +125,7 @@ class TokenBucket:
 
                 if key not in self._states:
                     self._states[key] = {
-                        "tokens": float(rate),
+                        "tokens": 1.0,
                         "last_refill": now,
                     }
 
@@ -142,7 +148,7 @@ class TokenBucket:
             rate = self._resolve_rate(key)
             now = self._clock()
             if key not in self._states:
-                return float(rate)
+                return 1.0
             state = self._states[key]
             self._refill(state, rate, now)
             return state["tokens"]
@@ -164,7 +170,7 @@ class TokenBucket:
             elapsed = now - state["last_refill"]
             state["last_refill"] = now
             refill_amount = elapsed * (float(rate) / self.per_seconds)
-            state["tokens"] = min(float(rate), state["tokens"] + refill_amount)
+            state["tokens"] = min(1.0, state["tokens"] + refill_amount)
 
 
 def _should_retry_exception(exc: BaseException) -> bool:

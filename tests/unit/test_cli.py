@@ -141,6 +141,28 @@ def test_doctor_command_failure(mock_get_engine, mock_subprocess_run, tmp_path, 
     assert "Remedy Suggestions" in result.output
 
 
+@patch("subprocess.run")
+@patch("threatlens.graph.store.get_engine")
+def test_doctor_json_exits_nonzero_when_a_check_fails(
+    mock_get_engine, mock_subprocess_run, tmp_path, monkeypatch
+):
+    """A script reads the exit code, not the JSON. `--json` used to report a failed
+    check as `"status": "error"` and then exit 0, so CI and setup scripts saw success."""
+    monkeypatch.setattr(
+        "threatlens.cli._get_data_paths",
+        lambda: (tmp_path / "raw", tmp_path / "manifest.json"),
+    )
+    mock_get_engine.side_effect = RuntimeError("DB down")
+    mock_subprocess_run.return_value = MagicMock(returncode=0)
+
+    result = runner.invoke(app, ["doctor", "--json"])
+
+    assert result.exit_code == 1
+    parsed = json.loads(result.stdout)
+    assert parsed["status"] == "error"
+    assert [c["name"] for c in parsed["checks"] if not c["ok"]] == ["Database Connection"]
+
+
 def test_fetch_list_command_plain():
     result = runner.invoke(app, ["fetch", "list"])
     assert result.exit_code == 0
