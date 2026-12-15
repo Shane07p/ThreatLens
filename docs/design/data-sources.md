@@ -66,7 +66,10 @@ before writing `ingest/attack.py`.
    surface in answers)
 3. Optionally, a recent window (`pubStartDate`/`pubEndDate`) for demo freshness
 
-Fetch by id, batched, with the key header and a token-bucket limiter:
+Fetch by id, batched, with the key header and a paced limiter: one request every
+`30 / rate` seconds (6s without a key, 0.6s with one). NVD counts over any rolling 30s
+window, so a limiter that allows a burst up to the rate and then refills can send nearly
+twice the limit inside one window.
 
 ```bash
 curl -H "apiKey: $NVD_API_KEY" \

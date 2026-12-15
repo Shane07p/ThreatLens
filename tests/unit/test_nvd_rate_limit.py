@@ -1,3 +1,5 @@
+import threading
+
 import pytest
 
 from threatlens.ingest.fetch import TokenBucket
@@ -18,46 +20,53 @@ class FakeClock:
         self.now += seconds
 
 
-def test_allows_burst_up_to_rate():
-    """Five requests at rate=5 should all go through without sleeping."""
+class LockedFakeClock(FakeClock):
+    """FakeClock whose sleeps advance time atomically, for tests that share it across threads."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._lock = threading.Lock()
+
+    def sleep(self, seconds: float) -> None:
+        with self._lock:
+            super().sleep(seconds)
+
+
+def test_first_request_goes_out_immediately():
+    """The first request for a key never waits."""
     c = FakeClock()
     b = TokenBucket(rate=5, per_seconds=30.0, clock=c.time, sleep=c.sleep)
-    for _ in range(5):
-        b.acquire()
-    assert c.slept == []
-
-
-def test_sleeps_when_budget_exhausted():
-    """The sixth request at rate=5 must trigger a sleep."""
-    c = FakeClock()
-    b = TokenBucket(rate=5, per_seconds=30.0, clock=c.time, sleep=c.sleep)
-    for _ in range(6):
-        b.acquire()
-    assert len(c.slept) == 1
-    assert c.slept[0] > 0
-
-
-def test_refills_over_time():
-    """After exhausting the bucket, waiting a full window should refill it."""
-    c = FakeClock()
-    b = TokenBucket(rate=5, per_seconds=30.0, clock=c.time, sleep=c.sleep)
-    for _ in range(5):
-        b.acquire()
-    c.now += 30.0  # full refill window
     b.acquire()
     assert c.slept == []
 
 
-def test_partial_refill():
-    """Waiting half the window should refill roughly half the tokens."""
+def test_requests_are_paced_one_interval_apart():
+    """At rate=5 per 30s, every request after the first waits 30 / 5 = 6 seconds."""
+    c = FakeClock()
+    b = TokenBucket(rate=5, per_seconds=30.0, clock=c.time, sleep=c.sleep)
+    for _ in range(6):
+        b.acquire()
+    assert c.slept == pytest.approx([6.0] * 5)
+
+
+def test_an_idle_interval_restores_the_token():
+    """After one full interval of idle time, the next request goes out without waiting."""
+    c = FakeClock()
+    b = TokenBucket(rate=5, per_seconds=30.0, clock=c.time, sleep=c.sleep)
+    b.acquire()
+    c.now += 6.0
+    b.acquire()
+    assert c.slept == []
+
+
+def test_partial_refill_shortens_the_wait():
+    """Idle time already spent counts toward the next interval: only the rest is slept."""
     c = FakeClock()
     b = TokenBucket(rate=10, per_seconds=10.0, clock=c.time, sleep=c.sleep)
-    for _ in range(10):
-        b.acquire()
-    c.now += 5.0  # half window → ~5 tokens
-    for _ in range(5):
-        b.acquire()
-    assert c.slept == []
+    b.acquire()
+    c.now += 0.25  # a quarter of the 1-second interval
+    b.acquire()
+    assert c.slept == pytest.approx([0.75])
 
 
 def test_single_token_rate():
@@ -75,12 +84,9 @@ def test_rate_limit_with_api_key():
     c = FakeClock()
     b = TokenBucket(api_key="test-key-123", clock=c.time, sleep=c.sleep)
     assert b.get_rate() == 50
-    for _ in range(50):
-        b.acquire()
-    assert c.slept == []
     b.acquire()
-    assert len(c.slept) == 1
-    assert pytest.approx(c.slept[0], rel=1e-3) == 0.6
+    b.acquire()
+    assert c.slept == pytest.approx([0.6], rel=1e-3)
 
 
 def test_rate_limit_without_api_key():
@@ -88,33 +94,23 @@ def test_rate_limit_without_api_key():
     c = FakeClock()
     b = TokenBucket(api_key=None, clock=c.time, sleep=c.sleep)
     assert b.get_rate() == 5
-    for _ in range(5):
-        b.acquire()
-    assert c.slept == []
     b.acquire()
-    assert len(c.slept) == 1
-    assert pytest.approx(c.slept[0], rel=1e-3) == 6.0
+    b.acquire()
+    assert c.slept == pytest.approx([6.0], rel=1e-3)
 
 
 def test_key_isolation_between_api_keys():
-    """Rate limiting is per API key; exhausting key A does not affect key B or None."""
+    """Rate limiting is per API key; using key A does not make key B or None wait."""
     c = FakeClock()
     b = TokenBucket(clock=c.time, sleep=c.sleep)
 
-    for _ in range(50):
-        b.acquire(api_key="key-A")
-    assert c.slept == []
-
-    for _ in range(50):
-        b.acquire(api_key="key-B")
-    assert c.slept == []
-
-    for _ in range(5):
-        b.acquire(api_key=None)
+    b.acquire(api_key="key-A")
+    b.acquire(api_key="key-B")
+    b.acquire(api_key=None)
     assert c.slept == []
 
     b.acquire(api_key="key-A")
-    assert len(c.slept) == 1
+    assert c.slept == pytest.approx([0.6])
 
 
 def test_invalid_init_parameters():
@@ -146,8 +142,8 @@ def test_instance_default_key_vs_acquire_override():
     assert b.get_rate(None) == 50
 
     b.acquire()
-    assert pytest.approx(b.get_tokens("default-key")) == 49.0
-    assert pytest.approx(b.get_tokens("override-key")) == 50.0
+    assert pytest.approx(b.get_tokens("default-key")) == 0.0
+    assert pytest.approx(b.get_tokens("override-key")) == 1.0
 
 
 def test_fractional_token_refill_and_wait_time():
@@ -155,9 +151,7 @@ def test_fractional_token_refill_and_wait_time():
     c = FakeClock()
     b = TokenBucket(rate=5, per_seconds=30.0, clock=c.time, sleep=c.sleep)
 
-    # Exhaust all 5 tokens
-    for _ in range(5):
-        b.acquire()
+    b.acquire()
     assert pytest.approx(b.get_tokens()) == 0.0
 
     # Wait 3 seconds -> 3 / 30 * 5 = 0.5 tokens refilled
@@ -172,7 +166,8 @@ def test_fractional_token_refill_and_wait_time():
 
 
 def test_clock_moving_backwards_handled_gracefully():
-    """Clock jump backwards (NTP drift) does not crash or corrupt token counts."""
+    """Clock jump backwards (NTP drift) does not crash, corrupt token counts, or let the
+    next request out before one interval has passed since the last one."""
     c = FakeClock()
     c.now = 100.0
     b = TokenBucket(rate=5, per_seconds=30.0, clock=c.time, sleep=c.sleep)
@@ -182,22 +177,24 @@ def test_clock_moving_backwards_handled_gracefully():
     c.now = 50.0
     assert b.get_tokens() >= 0.0
     b.acquire()
-    assert c.slept == []
+    assert c.now >= 100.0 + 6.0 - 1e-9
 
 
 def test_tokens_capped_at_capacity():
-    """Token accumulation is capped at maximum capacity even after long idle periods."""
+    """Token accumulation is capped at one even after long idle periods."""
     c = FakeClock()
     b = TokenBucket(rate=5, per_seconds=30.0, clock=c.time, sleep=c.sleep)
+    b.acquire()
     c.now += 1000.0
-    assert pytest.approx(b.get_tokens()) == 5.0
+    assert pytest.approx(b.get_tokens()) == 1.0
 
 
 def test_concurrent_acquires():
-    """Thread safety: concurrent acquires from multiple threads maintain correct counts."""
-    import threading
+    """Thread safety: concurrent acquires never grant more than the elapsed time pays for.
 
-    c = FakeClock()
+    100 grants at rate=100 per 30s need 99 intervals of 0.3s between the first and last.
+    """
+    c = LockedFakeClock()
     b = TokenBucket(rate=100, per_seconds=30.0, clock=c.time, sleep=c.sleep)
 
     threads = []
@@ -209,13 +206,12 @@ def test_concurrent_acquires():
     for t in threads:
         t.join()
 
-    assert pytest.approx(b.get_tokens()) == 0.0
-    assert c.slept == []
+    assert c.now >= 99 * (30.0 / 100) - 1e-6
+    assert 0.0 <= b.get_tokens() <= 1.0
 
 
 def test_lock_released_during_sleep_across_keys():
     """Sleeping for one rate-limited key does not lock or block acquisitions for another key."""
-    import threading
     import time
 
     c = FakeClock()
@@ -258,9 +254,39 @@ def test_acquire_terminates_with_non_integer_rate_and_window():
     """
     c = FakeClock()
     b = TokenBucket(rate=3, per_seconds=10.0, clock=c.time, sleep=c.sleep)
-    # Acquire 10 tokens — the first 3 are free, the rest require sleeping.
+    # Acquire 10 tokens — the first is free, every later one sleeps exactly once.
     for _ in range(10):
         b.acquire()
     # Must have completed without hanging; sleep count should be finite and bounded.
-    assert len(c.slept) == 7  # 10 - 3 (initial burst) = 7 sleeps
+    assert len(c.slept) == 9
     assert all(s > 0 for s in c.slept)
+
+
+def _max_requests_in_any_window(times: list[float], window: float) -> int:
+    """Largest number of request times inside any half-open window [t, t + window).
+
+    Every busiest window can be shifted to start at a request, so checking the windows
+    that begin at each request time is enough. The 1 microsecond slack absorbs float
+    rounding in the fake clock's accumulated sleeps; it is far below any real latency.
+    """
+    return max(sum(1 for u in times if t <= u < t + window - 1e-6) for t in times)
+
+
+@pytest.mark.parametrize(("api_key", "rate"), [(None, 5), ("test-key", 50)])
+def test_no_rolling_window_exceeds_the_nvd_rate(api_key, rate):
+    """NVD enforces its limit over any rolling 30-second window, and answers an
+    over-limit client with 403s.
+
+    A bucket that started full let 9 requests through in the first 30 seconds at
+    5/30s: a burst of 5 at t=0, then one every 6 seconds on top of it. The idle gap
+    halfway checks that a pause between requests banks no burst either.
+    """
+    c = FakeClock()
+    b = TokenBucket(api_key=api_key, clock=c.time, sleep=c.sleep)
+    times = []
+    for i in range(4 * rate):
+        if i == 2 * rate:
+            c.now += 100.0
+        b.acquire()
+        times.append(c.now)
+    assert _max_requests_in_any_window(times, 30.0) <= rate
