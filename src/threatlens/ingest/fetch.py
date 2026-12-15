@@ -276,6 +276,44 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def verified_snapshot(path: Path, manifest_path: Path) -> tuple[str, str | None]:
+    """Hash a snapshot about to be ingested and check it against its manifest pin.
+
+    The hash is taken from the file itself, never copied from the manifest: an edited or
+    replaced snapshot would otherwise be recorded under the hash of bytes that are no
+    longer there.
+
+    Raises ValueError if the manifest is missing or unreadable, does not pin this file,
+    or pins different bytes.
+    Returns (sha256, snapshot_date): the date the manifest says the snapshot was fetched,
+    or None when it records none.
+    """
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        manifest = {}
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"cannot read the manifest {manifest_path}: {exc}") from exc
+
+    entry = manifest.get(path.name, {})
+    pinned = entry.get("sha256")
+    if not pinned:
+        raise ValueError(
+            f"{path.name} is not pinned in {manifest_path}; download it with threatlens fetch"
+        )
+
+    actual = sha256_file(path)
+    if actual != pinned:
+        raise ValueError(
+            f"{path} has sha256 {actual}, which does not match the sha256 {pinned} pinned "
+            f"in {manifest_path}; re-fetch the snapshot or restore the pinned file"
+        )
+
+    fetched_at = entry.get("fetched_at")
+    snapshot_date = datetime.fromisoformat(fetched_at).date().isoformat() if fetched_at else None
+    return actual, snapshot_date
+
+
 def update_manifest(manifest_path: Path, key: str, entry: dict) -> dict:
     """Record or update a snapshot entry in the manifest file.
 

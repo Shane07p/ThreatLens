@@ -77,8 +77,10 @@ CREATE INDEX edges_dst_kind ON edges (dst, kind);
 CREATE TABLE ingest_runs (
     id          serial PRIMARY KEY,
     source      text NOT NULL,
-    version     text NOT NULL,              -- "enterprise-attack v19.1"
-    sha256      text NOT NULL,              -- of the downloaded file
+    version     text,                       -- ATT&CK "19.1"; fetch date for NVD and
+                                            -- mappings; NULL when nothing records one
+    sha256      text NOT NULL,              -- hashed from the file that was parsed,
+                                            -- and checked against data/manifest.json
     node_count  int NOT NULL,
     edge_count  int NOT NULL,
     ran_at      timestamptz NOT NULL DEFAULT now()

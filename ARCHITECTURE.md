@@ -80,7 +80,8 @@ harness, the config matrix, and the frozen holdout are planned.
 
 - **Provenance.** Every ingest writes an `ingest_runs` row with source, version and sha256,
   and every fetch writes a `data/manifest.json` entry. A number that cannot be traced to its
-  snapshot cannot be published.
+  snapshot cannot be published. `ingest` hashes the file it parses and refuses one the
+  manifest does not pin to those exact bytes.
 - **Errors.** Ingestion is tolerant: it logs, skips, and counts. Query time is strict: an
   id that does not resolve fails loudly (`threatlens show` exits 1), and a dangling edge is a
   bug in our code, not a data problem. `traverse` itself returns nothing for an unknown

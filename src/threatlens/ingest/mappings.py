@@ -218,12 +218,16 @@ def ingest_mappings(
     mappings_path: Path,
     sha256: str,
     conn: Connection,
+    version: str | None = None,
 ) -> tuple[int, int]:
     """Parse mappings CSV, filter against existing nodes, upsert ENABLES edges.
 
     The drop count is the one number that matters: if it is large, the ATT&CK
     snapshot and the mappings snapshot are out of step, and the graph is quietly
     missing a chunk of its bridge.
+
+    ``version`` is recorded in ``ingest_runs`` as given: the snapshot's fetch date, or
+    None. The CSV itself carries no version.
 
     Returns (edge_count, dropped_count).
     """
@@ -262,6 +266,6 @@ def ingest_mappings(
 
     total_dropped = len(dropped_technique) + len(dropped_source)
     n_edges = upsert_edges(conn, resolvable)
-    record_ingest_run(conn, SOURCE, "1.0", sha256, 0, n_edges)
+    record_ingest_run(conn, SOURCE, version, sha256, 0, n_edges)
 
     return n_edges, total_dropped
