@@ -56,15 +56,17 @@ and out-of-scope is never counted as loss.
 | Module | Entry points | Notes |
 |---|---|---|
 | `schema.sql` | applied by `init_schema` | Idempotent DDL. `edges` keyed on `(src, dst, kind)`. |
-| `store.py` | `upsert_nodes`, `upsert_edges`, `get_node`, `neighbors`, `record_ingest_run` | Every write is an upsert. |
+| `store.py` | `upsert_nodes`, `upsert_edges`, `get_node`, `neighbors`, `nearest_nodes`, `record_ingest_run` | Every write is an upsert. |
 | `traverse.py` | `traverse`, `chains`, `Hop` | Level-by-level walk up to `max_depth`, keeping only the cheapest `node_budget` routes at each level; returns the cheapest route per node. The budget bounds the work, not just the output (D20). |
 
 **Invariant:** no SQL anywhere else; no string-built SQL here.
 
 ### `retrieval/` — what the ablation table measures
 `embed.py`: `chunk_text`, `embed_nodes`, the `Encoder` protocol, `StubEncoder` for tests,
-`load_encoder` as the only place real weights load. Vector search, BM25, fusion, and
-reranking are planned.
+`load_encoder` as the only place real weights load.
+`pipeline.py`: `retrieve`, the one entry point every configuration goes through, with
+`RetrievalQuery` in and `RetrievalResult` out. It runs naive vector search today. BM25, fusion,
+graph retrieval, and reranking are planned.
 
 **Invariant:** no LangChain or LangGraph imports. **Known violation:** `embed_nodes` writes
 `node_chunks`, though retrieval is meant to be read-only. It belongs in `ingest/`.

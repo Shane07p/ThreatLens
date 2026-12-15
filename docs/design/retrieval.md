@@ -2,6 +2,40 @@
 
 Six stages. Stage 2 is the differentiator — it is the thing naive vector RAG cannot do.
 
+## The interface
+
+Configs A–D all go through one function in `retrieval/pipeline.py`, and only `config` changes
+between rows. Today it runs config A. Each later component adds its own switch to
+`RetrievalConfig`, and anything it has to load to `Resources`.
+
+```python
+retrieve(conn, query: RetrievalQuery, config: RetrievalConfig, resources: Resources)
+    -> RetrievalResult      # ranking, anchors, stages
+```
+
+- **Ranking:** best first, one entry per node, ties in byte order of the node id. `limit` is
+  the same for every row of a table, because MRR depends on the length of the ranking.
+- **Exclusions apply before the cut to `limit`**, so they never shorten a ranking. A query's
+  own CVE is always excluded.
+- **`retrieval/` never opens the holdout.** The harness passes in `hidden_cves`: the CVEs whose
+  `ENABLES` edges may not be walked, and which may not be anchors because without those edges
+  they lead nowhere. For link prediction that includes the query's own CVE, on dev too. Dev CVEs
+  keep their edges, so a graph config could otherwise read the answer while it is being tuned.
+- **No silent fallback.** A graph config that finds no anchor returns an empty ranking, which
+  scores as a miss.
+- **`None` means "not used".** `path` and `anchors` are `None` when no graph was involved. Empty
+  `anchors` means the config looked and found none.
+- **Stages** record how many candidates came out of each step and how long it took. Timings are
+  ignored when two results are compared, so a determinism check can use `==`.
+
+Two choices hold for every row:
+
+- **Dense search is exact.** It scans every chunk instead of using the HNSW index, whose results
+  are approximate and change with how the index was built.
+- **No BGE instruction prefix on queries.** The model card recommends it for short queries
+  against long passages, and says v1.5 loses only slightly without it. Our main query is a CVE
+  description, which is itself a passage.
+
 ## Stage 1 — Anchor resolution
 
 Find the entry node(s) for a question.
