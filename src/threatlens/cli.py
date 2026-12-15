@@ -49,6 +49,21 @@ def _get_data_paths() -> tuple[Path, Path]:
     return settings.data_raw_dir, settings.manifest_path
 
 
+def _verified_snapshot_or_exit(path: Path, manifest: Path) -> tuple[str, str | None]:
+    """Hash the snapshot about to be ingested and check it against its manifest pin.
+
+    Raises typer.Exit(code=1) when the manifest does not pin these exact bytes.
+    Returns (sha256, snapshot_date).
+    """
+    from threatlens.ingest.fetch import verified_snapshot
+
+    try:
+        return verified_snapshot(path, manifest)
+    except ValueError as exc:
+        err_console.print(f"[red]✖ Snapshot not verified:[/red] {exc}", soft_wrap=True)
+        raise typer.Exit(code=1) from exc
+
+
 @app.callback()
 def main(
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Enable verbose logging"),
@@ -363,7 +378,7 @@ def fetch_attack(
 
     if entry.get("not_modified"):
         console.print(
-            f"[yellow]✔ Unchanged[/yellow] {dest.name} (HTTP 304 Not Modified) "
+            f"[yellow]✔ Unchanged[/yellow] {dest.name} (upstream has the same bytes) "
             f"sha256={entry['sha256'][:12]}...",
             soft_wrap=True,
         )
@@ -427,7 +442,7 @@ def fetch_mappings(
 
     if entry.get("not_modified"):
         console.print(
-            f"[yellow]✔ Unchanged[/yellow] {dest.name} (HTTP 304 Not Modified) "
+            f"[yellow]✔ Unchanged[/yellow] {dest.name} (upstream has the same bytes) "
             f"sha256={entry['sha256'][:12]}...",
             soft_wrap=True,
         )
@@ -530,13 +545,7 @@ def ingest_attack_cmd() -> None:
 
     from threatlens.graph.store import get_engine
 
-    sha = ""
-    if manifest.exists():
-        try:
-            manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
-            sha = manifest_data.get(path.name, {}).get("sha256", "")
-        except json.JSONDecodeError:
-            sha = ""
+    sha, _ = _verified_snapshot_or_exit(path, manifest)
 
     try:
         with get_engine().begin() as conn:
@@ -585,17 +594,13 @@ def ingest_cves_cmd(
     else:
         console.print("[dim]No KEV catalog found — CVEs will not be KEV-flagged[/dim]")
 
-    sha = ""
-    if manifest.exists():
-        try:
-            manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
-            sha = manifest_data.get(path.name, {}).get("sha256", "")
-        except json.JSONDecodeError:
-            sha = ""
+    sha, snapshot_date = _verified_snapshot_or_exit(path, manifest)
 
     try:
         with get_engine().begin() as conn:
-            n_nodes, kev_count = ingest_cves(path, sha, conn, kev_ids=kev_ids)
+            n_nodes, kev_count = ingest_cves(
+                path, sha, conn, kev_ids=kev_ids, version=snapshot_date
+            )
     except Exception as exc:
         err_console.print(f"[red]✖ Ingestion failed:[/red] {exc}")
         err_console.print(
@@ -630,17 +635,11 @@ def ingest_mappings_cmd() -> None:
         err_console.print("[yellow]Suggestion:[/yellow] Run: threatlens fetch mappings")
         raise typer.Exit(code=1)
 
-    sha = ""
-    if manifest.exists():
-        try:
-            manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
-            sha = manifest_data.get(path.name, {}).get("sha256", "")
-        except json.JSONDecodeError:
-            sha = ""
+    sha, snapshot_date = _verified_snapshot_or_exit(path, manifest)
 
     try:
         with get_engine().begin() as conn:
-            n_edges, dropped = ingest_mappings(path, sha, conn)
+            n_edges, dropped = ingest_mappings(path, sha, conn, version=snapshot_date)
     except Exception as exc:
         err_console.print(f"[red]✖ Ingestion failed:[/red] {exc}")
         err_console.print(

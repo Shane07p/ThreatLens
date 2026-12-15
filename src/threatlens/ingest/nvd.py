@@ -224,6 +224,7 @@ def ingest_cves(
     sha256: str,
     conn: Connection,
     kev_ids: set[str] | None = None,
+    version: str | None = None,
 ) -> tuple[int, int]:
     """Parse the NVD snapshot and make the graph's CVE nodes match it.
 
@@ -234,6 +235,10 @@ def ingest_cves(
 
     A CVE the snapshot no longer has is removed, with its `ENABLES` edges. CVEs that
     remain keep theirs.
+
+    ``version`` is recorded in ``ingest_runs`` as given: the snapshot's fetch date, or
+    None. The snapshot's own ``"version"`` field is the NVD API format, not a version
+    of this snapshot.
 
     Returns (node_count, kev_count).
     """
@@ -276,7 +281,7 @@ def ingest_cves(
     n_nodes, _, removed, _ = replace_snapshot(conn, ["cve"], [], nodes, [])
     if removed:
         log.info("removed %d CVE nodes that this snapshot no longer has", removed)
-    record_ingest_run(conn, "nvd", raw.get("version", "2.0"), sha256, n_nodes, 0)
+    record_ingest_run(conn, "nvd", version, sha256, n_nodes, 0)
 
     if skipped:
         log.info("skipped %d unusable CVE records", skipped)

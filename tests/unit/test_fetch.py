@@ -1143,3 +1143,129 @@ def test_fetch_scoped_nvd_auto_creates_rate_limiter(tmp_path):
     assert dest.exists()
     assert res["fetched_cve_count"] == 1
     assert res["requested_cve_count"] == 1
+
+
+@pytest.mark.parametrize("url_name", ["ATTACK_URL", "MAPPINGS_URL"])
+def test_snapshot_urls_are_pinned_to_a_commit(url_name):
+    """A URL on a branch serves whatever upstream publishes next, so a clean clone could
+    not reproduce the pinned snapshot. Even a versioned file name is not enough: MITRE
+    published two different `enterprise-attack-19.2.json` files under the same name."""
+    import re
+
+    from threatlens.ingest import fetch
+
+    url = getattr(fetch, url_name)
+    assert "/master/" not in url
+    assert re.search(r"/[0-9a-f]{40}/", url), f"{url_name} is not pinned to a commit: {url}"
+
+
+def _pin(manifest: Path, name: str, content: bytes) -> str:
+    """Write a manifest that pins `name` to the sha256 of `content`; return its text."""
+    manifest.write_text(
+        json.dumps({name: {"sha256": hashlib.sha256(content).hexdigest()}}), encoding="utf-8"
+    )
+    return manifest.read_text(encoding="utf-8")
+
+
+def test_fetch_url_refuses_a_download_that_differs_from_the_pin(tmp_path, mock_httpx_stream):
+    """On a clean clone there is no file to refuse to overwrite, so the pinned hash is the
+    only thing that can stop a newer upstream file from silently replacing the snapshot."""
+    dest = tmp_path / "raw" / "snap.json"
+    manifest = tmp_path / "manifest.json"
+    before = _pin(manifest, dest.name, b"pinned bytes")
+    mock_httpx_stream([b"newer upstream bytes"])
+
+    with pytest.raises(ValueError, match="sha256"):
+        fetch_url("https://example/snap.json", dest, manifest_path=manifest)
+
+    assert not dest.exists()
+    assert manifest.read_text(encoding="utf-8") == before
+    assert _find_temp_files(dest.parent) == []
+
+
+def test_fetch_url_refuses_a_changed_existing_snapshot_that_differs_from_the_pin(
+    tmp_path, mock_httpx_stream
+):
+    """The existing file stays byte-for-byte when upstream has moved on from the pin."""
+    dest = tmp_path / "snap.json"
+    dest.write_bytes(b"pinned bytes")
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps(
+            {dest.name: {"sha256": hashlib.sha256(b"pinned bytes").hexdigest(), "etag": "v1"}}
+        ),
+        encoding="utf-8",
+    )
+    mock_httpx_stream([b"newer upstream bytes"])
+
+    with pytest.raises(FileExistsError, match="newer snapshot"):
+        fetch_url("https://example/snap.json", dest, manifest_path=manifest)
+
+    assert dest.read_bytes() == b"pinned bytes"
+
+
+def test_fetch_url_accepts_a_download_that_matches_the_pin(tmp_path, mock_httpx_stream):
+    dest = tmp_path / "snap.json"
+    manifest = tmp_path / "manifest.json"
+    _pin(manifest, dest.name, b"pinned bytes")
+    mock_httpx_stream([b"pinned ", b"bytes"])
+
+    res = fetch_url("https://example/snap.json", dest, manifest_path=manifest)
+
+    assert dest.read_bytes() == b"pinned bytes"
+    assert res["sha256"] == hashlib.sha256(b"pinned bytes").hexdigest()
+
+
+def test_fetch_url_force_replaces_the_pin(tmp_path, mock_httpx_stream):
+    """--force is the one deliberate way to move a snapshot to new upstream bytes."""
+    dest = tmp_path / "snap.json"
+    manifest = tmp_path / "manifest.json"
+    _pin(manifest, dest.name, b"pinned bytes")
+    mock_httpx_stream([b"newer upstream bytes"])
+
+    res = fetch_url("https://example/snap.json", dest, force=True, manifest_path=manifest)
+
+    assert dest.read_bytes() == b"newer upstream bytes"
+    assert res["sha256"] == hashlib.sha256(b"newer upstream bytes").hexdigest()
+
+
+@pytest.mark.parametrize(
+    "validators",
+    [{"etag": "v1"}, {"last_modified": "Wed, 05 Aug 2026 22:56:42 GMT"}],
+    ids=["etag", "last-modified"],
+)
+def test_fetch_url_never_replaces_an_existing_snapshot_without_force(
+    tmp_path, mock_httpx_stream, validators
+):
+    """A cached validator turned the existing-file refusal into a conditional request, and a
+    changed upstream's 200 was written over the snapshot. Without --force the file must
+    stay, whether or not the manifest pins a hash for it."""
+    dest = tmp_path / "snap.json"
+    dest.write_bytes(b"snapshot bytes")
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({dest.name: validators}), encoding="utf-8")
+    mock_httpx_stream([b"newer upstream bytes"])
+
+    with pytest.raises(FileExistsError, match="newer snapshot exists.*--force"):
+        fetch_url("https://example/snap.json", dest, manifest_path=manifest)
+
+    assert dest.read_bytes() == b"snapshot bytes"
+    assert _find_temp_files(tmp_path) == []
+
+
+def test_fetch_url_reports_unchanged_when_upstream_ignores_the_validators(
+    tmp_path, mock_httpx_stream
+):
+    """A server may answer a conditional request with 200 and the same bytes. That is not
+    a newer snapshot: report it unchanged, exactly as a 304 would be."""
+    dest = tmp_path / "snap.json"
+    dest.write_bytes(b"snapshot bytes")
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({dest.name: {"etag": "v1"}}), encoding="utf-8")
+    mock_httpx_stream([b"snapshot ", b"bytes"])
+
+    result = fetch_url("https://example/snap.json", dest, manifest_path=manifest)
+
+    assert result["not_modified"] is True
+    assert result["sha256"] == hashlib.sha256(b"snapshot bytes").hexdigest()
+    assert dest.read_bytes() == b"snapshot bytes"

@@ -25,14 +25,18 @@ from threatlens.ingest.mappings import read_mappings_rows
 
 logger = logging.getLogger(__name__)
 
+# Pinned to upstream commits, never a branch: on a clean clone a branch URL downloads
+# whatever was published since, and the snapshot stops being reproducible. A versioned
+# file name is not enough on its own — attack-stix-data published two different
+# enterprise-attack-19.2.json files, and only this commit's matches data/manifest.json.
 ATTACK_URL = (
     "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/"
-    "master/enterprise-attack/enterprise-attack.json"
+    "6cda5ad8462c79e14fbb872f4e09059b18e0cfc4/enterprise-attack/enterprise-attack-19.2.json"
 )
 
 MAPPINGS_URL = (
     "https://raw.githubusercontent.com/center-for-threat-informed-defense/"
-    "attack_to_cve/master/Att%26ckToCveMappings.csv"
+    "attack_to_cve/191e87005a51be1e28983b0fa64adcb367e9aa30/Att%26ckToCveMappings.csv"
 )
 
 CISA_KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
@@ -58,11 +62,17 @@ DEFAULT_NVD_WINDOW_SECONDS = 30.0
 
 
 class TokenBucket:
-    """Token-bucket rate limiter with per-API-key isolation and injectable clock.
+    """Paced rate limiter with per-API-key isolation and injectable clock.
 
     Rate limits requests to external services like the NVD API. When an API key is
     configured, NVD allows 50 requests per 30 seconds; without a key, it allows
     only 5 requests per 30 seconds. Exceeding the limit produces HTTP 403 errors.
+
+    NVD counts requests over any rolling window, so the bucket holds a single token:
+    requests go out at most one every ``per_seconds / rate`` seconds, and no window of
+    ``per_seconds`` ever contains more than ``rate`` of them. A bucket that held
+    ``rate`` tokens would allow a full burst plus the steady refill, nearly twice the
+    limit inside one window.
 
     Token states are tracked per API key to ensure key isolation.
 
@@ -115,7 +125,7 @@ class TokenBucket:
 
                 if key not in self._states:
                     self._states[key] = {
-                        "tokens": float(rate),
+                        "tokens": 1.0,
                         "last_refill": now,
                     }
 
@@ -138,7 +148,7 @@ class TokenBucket:
             rate = self._resolve_rate(key)
             now = self._clock()
             if key not in self._states:
-                return float(rate)
+                return 1.0
             state = self._states[key]
             self._refill(state, rate, now)
             return state["tokens"]
@@ -160,7 +170,7 @@ class TokenBucket:
             elapsed = now - state["last_refill"]
             state["last_refill"] = now
             refill_amount = elapsed * (float(rate) / self.per_seconds)
-            state["tokens"] = min(float(rate), state["tokens"] + refill_amount)
+            state["tokens"] = min(1.0, state["tokens"] + refill_amount)
 
 
 def _should_retry_exception(exc: BaseException) -> bool:
@@ -266,6 +276,44 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def verified_snapshot(path: Path, manifest_path: Path) -> tuple[str, str | None]:
+    """Hash a snapshot about to be ingested and check it against its manifest pin.
+
+    The hash is taken from the file itself, never copied from the manifest: an edited or
+    replaced snapshot would otherwise be recorded under the hash of bytes that are no
+    longer there.
+
+    Raises ValueError if the manifest is missing or unreadable, does not pin this file,
+    or pins different bytes.
+    Returns (sha256, snapshot_date): the date the manifest says the snapshot was fetched,
+    or None when it records none.
+    """
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        manifest = {}
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"cannot read the manifest {manifest_path}: {exc}") from exc
+
+    entry = manifest.get(path.name, {})
+    pinned = entry.get("sha256")
+    if not pinned:
+        raise ValueError(
+            f"{path.name} is not pinned in {manifest_path}; download it with threatlens fetch"
+        )
+
+    actual = sha256_file(path)
+    if actual != pinned:
+        raise ValueError(
+            f"{path} has sha256 {actual}, which does not match the sha256 {pinned} pinned "
+            f"in {manifest_path}; re-fetch the snapshot or restore the pinned file"
+        )
+
+    fetched_at = entry.get("fetched_at")
+    snapshot_date = datetime.fromisoformat(fetched_at).date().isoformat() if fetched_at else None
+    return actual, snapshot_date
+
+
 def update_manifest(manifest_path: Path, key: str, entry: dict) -> dict:
     """Record or update a snapshot entry in the manifest file.
 
@@ -304,24 +352,33 @@ def fetch_url(
     metadata is available. Verifies Content-Length header if supplied by the server.
     Retries up to 3 times on transient network errors or 5xx HTTP server responses.
 
-    Raises FileExistsError if the destination file exists and force is False.
-    Raises ValueError if downloaded size differs from Content-Length header.
+    --force is the one deliberate way to move a snapshot to new upstream bytes. Without it,
+    an existing dest is never replaced: a conditional request that comes back changed
+    raises, and when the manifest pins a sha256 for dest, a fresh download with different
+    bytes is refused before it is published.
+
+    Raises FileExistsError if the destination file exists and force is False, either with no
+    cached validators to ask upstream with, or because upstream has a newer snapshot.
+    Raises ValueError if downloaded size differs from Content-Length header, or if the
+    downloaded sha256 differs from the manifest's pin and force is False.
     Raises httpx.HTTPStatusError if HTTP request fails with a non-2xx/304 status code.
     Returns a dict with url, sha256 checksum, file size in bytes, etag, and last_modified.
     """
     headers: dict[str, str] = {}
 
-    if dest.exists() and not force:
-        if manifest_path and manifest_path.exists():
-            try:
-                manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
-                cached_entry = manifest_data.get(dest.name, {})
-                if "etag" in cached_entry:
-                    headers["If-None-Match"] = cached_entry["etag"]
-                if "last_modified" in cached_entry:
-                    headers["If-Modified-Since"] = cached_entry["last_modified"]
-            except json.JSONDecodeError:
-                pass
+    cached_entry: dict = {}
+    if manifest_path and manifest_path.exists():
+        with suppress(json.JSONDecodeError):
+            manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            cached_entry = manifest_data.get(dest.name, {})
+    pinned_sha256 = None if force else cached_entry.get("sha256")
+    keep_existing = dest.exists() and not force
+
+    if keep_existing:
+        if "etag" in cached_entry:
+            headers["If-None-Match"] = cached_entry["etag"]
+        if "last_modified" in cached_entry:
+            headers["If-Modified-Since"] = cached_entry["last_modified"]
         if not headers:
             raise FileExistsError(f"{dest} already exists; pass --force to re-download")
 
@@ -365,10 +422,33 @@ def fetch_url(
             etag = response.headers.get("etag")
             last_modified = response.headers.get("last-modified")
 
+            if keep_existing:
+                # Only --force may replace an existing snapshot, so the body is hashed and
+                # never written. A server may ignore the validators and resend the same
+                # bytes; that is the 304 case, not a newer snapshot.
+                upstream = hashlib.sha256()
+                for chunk in response.iter_bytes():
+                    upstream.update(chunk)
+                existing_sha256 = sha256_file(dest)
+                if upstream.hexdigest() != existing_sha256:
+                    raise FileExistsError(
+                        f"{dest} exists and a newer snapshot exists upstream; "
+                        "pass --force to replace it"
+                    )
+                logger.info("Snapshot unchanged (same bytes as %s)", dest)
+                return {
+                    "url": url,
+                    "sha256": existing_sha256,
+                    "bytes": dest.stat().st_size,
+                    "not_modified": True,
+                }
+
             downloaded_bytes = 0
+            digest = hashlib.sha256()
             with _atomic_write_path(dest) as tmp_path, open(tmp_path, "wb") as fh:
                 for chunk in response.iter_bytes():
                     fh.write(chunk)
+                    digest.update(chunk)
                     downloaded_bytes += len(chunk)
                     if progress_callback:
                         progress_callback(len(chunk), expected_bytes)
@@ -378,10 +458,16 @@ def fetch_url(
                         f"Downloaded size ({downloaded_bytes} bytes) does not match "
                         f"Content-Length header ({expected_bytes} bytes)"
                     )
+                if pinned_sha256 is not None and digest.hexdigest() != pinned_sha256:
+                    raise ValueError(
+                        f"Downloaded sha256 {digest.hexdigest()} does not match the "
+                        f"sha256 {pinned_sha256} pinned for {dest.name} in the manifest; "
+                        "pass --force to replace the pinned snapshot"
+                    )
 
             res = {
                 "url": url,
-                "sha256": sha256_file(dest),
+                "sha256": digest.hexdigest(),
                 "bytes": dest.stat().st_size,
             }
             if etag:

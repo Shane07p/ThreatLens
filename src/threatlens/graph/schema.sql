@@ -44,9 +44,14 @@ CREATE INDEX IF NOT EXISTS edges_dst_kind ON edges (dst, kind);
 CREATE TABLE IF NOT EXISTS ingest_runs (
     id          serial PRIMARY KEY,
     source      text NOT NULL,
-    version     text NOT NULL,
+    version     text,
     sha256      text NOT NULL,
     node_count  int NOT NULL,
     edge_count  int NOT NULL,
     ran_at      timestamptz NOT NULL DEFAULT now()
 );
+
+-- A snapshot that carries no version records NULL, never an invented one. Databases
+-- created before this column became nullable need the constraint dropped. Dropping it
+-- again is a no-op, so this stays safe to re-run.
+ALTER TABLE ingest_runs ALTER COLUMN version DROP NOT NULL;

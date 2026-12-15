@@ -23,17 +23,25 @@ reproducible.
 ## 1. MITRE ATT&CK Enterprise (backbone)
 
 - Repo: https://github.com/mitre-attack/attack-stix-data
-- File: `enterprise-attack/enterprise-attack.json` — always the latest release
-- Raw: `https://raw.githubusercontent.com/mitre-attack/attack-stix-data/master/enterprise-attack/enterprise-attack.json`
+- File: `enterprise-attack/enterprise-attack-19.2.json` at commit `6cda5ad`, saved as
+  `data/raw/enterprise-attack.json`
+- Raw: `https://raw.githubusercontent.com/mitre-attack/attack-stix-data/6cda5ad8462c79e14fbb872f4e09059b18e0cfc4/enterprise-attack/enterprise-attack-19.2.json`
 
 ```bash
-curl -o data/raw/enterprise-attack.json \
-  https://raw.githubusercontent.com/mitre-attack/attack-stix-data/master/enterprise-attack/enterprise-attack.json
+uv run threatlens fetch attack
 ```
 
 Pin it. Record the sha256 and the collection's `x_mitre_version` in `ingest_runs` and in the
 README. Do not re-download mid-project — the graph shifting under the eval set invalidates
 every measured number.
+
+The URL names a commit, not `master`: on a clean clone a branch URL downloads whatever was
+published since. A versioned file name is not enough either — the repository published two
+different `enterprise-attack-19.2.json` files, and only this commit's matches the pin. `fetch`
+also refuses a download whose sha256 differs from `data/manifest.json` unless `--force` is
+given, so moving to a new release is always a deliberate step. An existing snapshot is never
+replaced without `--force` either: when upstream has changed, `fetch` says a newer snapshot
+exists and stops; when it has not, it reports the snapshot unchanged.
 
 `mitre/cti` (the older STIX 2.0 repo) is only useful for browsing individual object files.
 Do not ingest from it.
@@ -66,7 +74,10 @@ before writing `ingest/attack.py`.
    surface in answers)
 3. Optionally, a recent window (`pubStartDate`/`pubEndDate`) for demo freshness
 
-Fetch by id, batched, with the key header and a token-bucket limiter:
+Fetch by id, batched, with the key header and a paced limiter: one request every
+`30 / rate` seconds (6s without a key, 0.6s with one). NVD counts over any rolling 30s
+window, so a limiter that allows a burst up to the rate and then refills can send nearly
+twice the limit inside one window.
 
 ```bash
 curl -H "apiKey: $NVD_API_KEY" \
@@ -87,7 +98,7 @@ last-modified dates, affected CPEs, reference URLs. Store the rest in `attrs`.
 **Secondary — legacy starter CSV** (archived, smaller, good for testing the parser first):
 ```bash
 curl -o data/raw/attck_to_cve_legacy.csv \
-  "https://raw.githubusercontent.com/center-for-threat-informed-defense/attack_to_cve/master/Att%26ckToCveMappings.csv"
+  "https://raw.githubusercontent.com/center-for-threat-informed-defense/attack_to_cve/191e87005a51be1e28983b0fa64adcb367e9aa30/Att%26ckToCveMappings.csv"
 ```
 Columns: `CVE ID, Primary Impact, Secondary Impact, Exploitation Technique, Uncategorized, Phase`.
 

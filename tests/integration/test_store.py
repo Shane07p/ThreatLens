@@ -323,6 +323,17 @@ def test_record_ingest_run_returns_its_id(conn):
     )
 
 
+def test_a_run_without_a_version_records_null(conn):
+    """A snapshot that carries no version records NULL, not an invented "1.0". Needs the
+    column nullable on databases created before it was, too: schema.sql drops the old
+    NOT NULL on every `db init`."""
+    run_id = record_ingest_run(conn, "nvd", None, "abc123", 3, 0)
+    version = conn.execute(
+        text("SELECT version FROM ingest_runs WHERE id = :i"), {"i": run_id}
+    ).scalar_one()
+    assert version is None
+
+
 def test_ingest_runs_accumulate(conn):
     """History, not a single row — you need to see which snapshot built which graph."""
     record_ingest_run(conn, "attack-stix", "19.0", "aaa", 1, 1)

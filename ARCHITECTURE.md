@@ -56,28 +56,32 @@ and out-of-scope is never counted as loss.
 | Module | Entry points | Notes |
 |---|---|---|
 | `schema.sql` | applied by `init_schema` | Idempotent DDL. `edges` keyed on `(src, dst, kind)`. |
-| `store.py` | `upsert_nodes`, `upsert_edges`, `get_node`, `neighbors`, `record_ingest_run` | Every write is an upsert. |
+| `store.py` | `upsert_nodes`, `upsert_edges`, `get_node`, `neighbors`, `nearest_nodes`, `record_ingest_run` | Every write is an upsert. |
 | `traverse.py` | `traverse`, `chains`, `Hop` | Level-by-level walk up to `max_depth`, keeping only the cheapest `node_budget` routes at each level; returns the cheapest route per node. The budget bounds the work, not just the output (D20). |
 
 **Invariant:** no SQL anywhere else; no string-built SQL here.
 
 ### `retrieval/` — what the ablation table measures
 `embed.py`: `chunk_text`, `embed_nodes`, the `Encoder` protocol, `StubEncoder` for tests,
-`load_encoder` as the only place real weights load. Vector search, BM25, fusion, and
-reranking are planned.
+`load_encoder` as the only place real weights load.
+`pipeline.py`: `retrieve`, the one entry point every configuration goes through, with
+`RetrievalQuery` in and `RetrievalResult` out. It runs naive vector search today. BM25, fusion,
+graph retrieval, and reranking are planned.
 
 **Invariant:** no LangChain or LangGraph imports. **Known violation:** `embed_nodes` writes
 `node_chunks`, though retrieval is meant to be read-only. It belongs in `ingest/`.
 
 ### `eval/`
-`metrics.py`: `recall_at_k`, `mrr`, `path_correct`, `citation_coverage` — pure functions over
-`(predicted, gold)`. The harness, the config matrix, and the frozen holdout are planned.
+`metrics.py`: `hit_at_k`, `recall_at_k`, `reciprocal_rank`, `path_shape_valid`, `path_correct`,
+`claim_coverage`, `citation_validity` — pure functions that score one query or answer. The
+harness, the config matrix, and the frozen holdout are planned.
 
 ## Cross-cutting concerns
 
 - **Provenance.** Every ingest writes an `ingest_runs` row with source, version and sha256,
   and every fetch writes a `data/manifest.json` entry. A number that cannot be traced to its
-  snapshot cannot be published.
+  snapshot cannot be published. `ingest` hashes the file it parses and refuses one the
+  manifest does not pin to those exact bytes.
 - **Errors.** Ingestion is tolerant: it logs, skips, and counts. Query time is strict: an
   id that does not resolve fails loudly (`threatlens show` exits 1), and a dangling edge is a
   bug in our code, not a data problem. `traverse` itself returns nothing for an unknown

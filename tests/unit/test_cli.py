@@ -1,6 +1,8 @@
+import hashlib
 import json
 import sys
 import types
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -10,6 +12,23 @@ from threatlens.cli import app
 from threatlens.models import Edge, Node
 
 runner = CliRunner()
+
+
+def _pin_snapshots(manifest: Path, *snapshots: Path) -> None:
+    """Pin each snapshot in the manifest at its current bytes, as `fetch` would."""
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(
+        json.dumps(
+            {
+                p.name: {
+                    "sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
+                    "fetched_at": "2026-08-31T07:50:26.195162+00:00",
+                }
+                for p in snapshots
+            }
+        ),
+        encoding="utf-8",
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -402,9 +421,9 @@ def test_ingest_attack_command_success(tmp_path, monkeypatch):
     raw_dir = tmp_path / "data" / "raw"
     dest = raw_dir / "enterprise-attack.json"
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text("{}")
+    dest.write_bytes(b"{}")
     manifest = tmp_path / "data" / "manifest.json"
-    manifest.write_text('{"enterprise-attack.json": {"sha256": "abc123456"}}')
+    _pin_snapshots(manifest, dest)
 
     monkeypatch.setattr("threatlens.cli._get_data_paths", lambda: (raw_dir, manifest))
 
@@ -421,9 +440,12 @@ def test_ingest_attack_command_success(tmp_path, monkeypatch):
     result = runner.invoke(app, ["ingest", "attack"])
     assert result.exit_code == 0
     assert "Inserted 650 nodes, 1200 edges" in result.output
+    mock_ingest_attack.assert_called_once_with(dest, hashlib.sha256(b"{}").hexdigest(), mock_conn)
 
 
 def test_ingest_attack_command_corrupted_manifest(tmp_path, monkeypatch):
+    """A manifest that cannot be read pins nothing: ingesting used to go ahead and record
+    an empty sha256."""
     raw_dir = tmp_path / "data" / "raw"
     dest = raw_dir / "enterprise-attack.json"
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -438,15 +460,10 @@ def test_ingest_attack_command_corrupted_manifest(tmp_path, monkeypatch):
     fake_module.ingest_attack = mock_ingest_attack
     monkeypatch.setitem(sys.modules, "threatlens.ingest.attack", fake_module)
 
-    mock_conn = MagicMock()
-    mock_engine = MagicMock()
-    mock_engine.begin.return_value.__enter__.return_value = mock_conn
-    monkeypatch.setattr("threatlens.graph.store.get_engine", lambda: mock_engine)
-
     result = runner.invoke(app, ["ingest", "attack"])
-    assert result.exit_code == 0
-    assert "Inserted 10 nodes, 5 edges" in result.output
-    mock_ingest_attack.assert_called_once_with(dest, "", mock_conn)
+    assert result.exit_code == 1
+    assert "manifest" in result.output
+    mock_ingest_attack.assert_not_called()
 
 
 @patch("threatlens.graph.store.edge_counts")
@@ -570,6 +587,7 @@ def test_ingest_attack_command_database_error(tmp_path, monkeypatch):
     dest = raw_dir / "enterprise-attack.json"
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text("{}")
+    _pin_snapshots(tmp_path / "manifest.json", dest)
 
     monkeypatch.setattr(
         "threatlens.cli._get_data_paths",
@@ -598,3 +616,166 @@ def test_show_command_database_error(mock_get_engine):
     result = runner.invoke(app, ["show", "T1190"])
     assert result.exit_code == 1
     assert "Database error" in result.output or "threatlens db init" in result.output
+
+
+def test_ingest_cves_records_the_parsed_files_hash_and_snapshot_date(tmp_path, monkeypatch):
+    raw_dir = tmp_path / "raw"
+    raw_dir.mkdir()
+    snapshot = raw_dir / "nvd-scoped.json"
+    snapshot.write_bytes(b'{"vulnerabilities": []}')
+    manifest = tmp_path / "manifest.json"
+    _pin_snapshots(manifest, snapshot)
+    monkeypatch.setattr("threatlens.cli._get_data_paths", lambda: (raw_dir, manifest))
+
+    mock_ingest = MagicMock(return_value=(0, 0))
+    monkeypatch.setattr("threatlens.ingest.nvd.ingest_cves", mock_ingest)
+    mock_conn = MagicMock()
+    mock_engine = MagicMock()
+    mock_engine.begin.return_value.__enter__.return_value = mock_conn
+    monkeypatch.setattr("threatlens.graph.store.get_engine", lambda: mock_engine)
+
+    result = runner.invoke(app, ["ingest", "cves"])
+
+    assert result.exit_code == 0, result.output
+    mock_ingest.assert_called_once_with(
+        snapshot,
+        hashlib.sha256(b'{"vulnerabilities": []}').hexdigest(),
+        mock_conn,
+        kev_ids=None,
+        version="2026-08-31",
+    )
+
+
+def test_ingest_mappings_refuses_a_snapshot_that_differs_from_its_pin(tmp_path, monkeypatch):
+    """An edited or replaced snapshot used to be ingested under the manifest's hash, so
+    the recorded provenance described different bytes from the ones in the graph."""
+    raw_dir = tmp_path / "raw"
+    raw_dir.mkdir()
+    snapshot = raw_dir / "Att&ckToCveMappings.csv"
+    snapshot.write_bytes(b"CVE ID,Primary Impact\nCVE-2021-44228,T1190\n")
+    manifest = tmp_path / "manifest.json"
+    _pin_snapshots(manifest, snapshot)
+    snapshot.write_bytes(b"CVE ID,Primary Impact\nCVE-2021-44228,T1059\n")
+    monkeypatch.setattr("threatlens.cli._get_data_paths", lambda: (raw_dir, manifest))
+
+    mock_ingest = MagicMock(return_value=(1, 0))
+    monkeypatch.setattr("threatlens.ingest.mappings.ingest_mappings", mock_ingest)
+    monkeypatch.setattr("threatlens.graph.store.get_engine", MagicMock())
+
+    result = runner.invoke(app, ["ingest", "mappings"])
+
+    assert result.exit_code == 1
+    assert "does not match" in result.output
+    mock_ingest.assert_not_called()
+
+
+def test_ingest_mappings_records_the_parsed_files_hash_and_snapshot_date(tmp_path, monkeypatch):
+    raw_dir = tmp_path / "raw"
+    raw_dir.mkdir()
+    snapshot = raw_dir / "Att&ckToCveMappings.csv"
+    snapshot.write_bytes(b"CVE ID,Primary Impact\nCVE-2021-44228,T1190\n")
+    manifest = tmp_path / "manifest.json"
+    _pin_snapshots(manifest, snapshot)
+    monkeypatch.setattr("threatlens.cli._get_data_paths", lambda: (raw_dir, manifest))
+
+    mock_ingest = MagicMock(return_value=(1, 0))
+    monkeypatch.setattr("threatlens.ingest.mappings.ingest_mappings", mock_ingest)
+    mock_conn = MagicMock()
+    mock_engine = MagicMock()
+    mock_engine.begin.return_value.__enter__.return_value = mock_conn
+    monkeypatch.setattr("threatlens.graph.store.get_engine", lambda: mock_engine)
+
+    result = runner.invoke(app, ["ingest", "mappings"])
+
+    assert result.exit_code == 0, result.output
+    mock_ingest.assert_called_once_with(
+        snapshot,
+        hashlib.sha256(b"CVE ID,Primary Impact\nCVE-2021-44228,T1190\n").hexdigest(),
+        mock_conn,
+        version="2026-08-31",
+    )
+
+
+def test_fetch_attack_on_a_clean_clone_leaves_the_manifest_untouched_when_the_hash_differs(
+    tmp_path, monkeypatch
+):
+    """A fresh download whose hash differs from the pin must fail loudly and change nothing:
+    committing the rewritten manifest by accident would make every number measured on the
+    pinned release unreproducible."""
+    import hashlib
+
+    raw_dir = tmp_path / "raw"
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps({"enterprise-attack.json": {"sha256": hashlib.sha256(b"v19.2").hexdigest()}}),
+        encoding="utf-8",
+    )
+    before = manifest.read_text(encoding="utf-8")
+    monkeypatch.setattr("threatlens.cli._get_data_paths", lambda: (raw_dir, manifest))
+
+    class _Response:
+        status_code = 200
+        headers: dict = {}
+
+        def raise_for_status(self) -> None:
+            pass
+
+        def iter_bytes(self):
+            yield b"v20.0"
+
+    class _Stream:
+        def __enter__(self):
+            return _Response()
+
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setattr("httpx.stream", lambda method, url, **kwargs: _Stream())
+
+    result = runner.invoke(app, ["fetch", "attack"])
+
+    assert result.exit_code == 1
+    assert "sha256" in result.output
+    assert manifest.read_text(encoding="utf-8") == before
+    assert not (raw_dir / "enterprise-attack.json").exists()
+
+
+def test_fetch_attack_does_not_replace_the_snapshot_when_upstream_changed(tmp_path, monkeypatch):
+    """The case that bit: the snapshot is pinned with an ETag, so `fetch attack` sent a
+    conditional request and wrote a changed upstream over it. Without --force it must stop,
+    say a newer snapshot exists, and leave the file and the manifest alone."""
+    raw_dir = tmp_path / "raw"
+    raw_dir.mkdir()
+    dest = raw_dir / "enterprise-attack.json"
+    dest.write_bytes(b"v19.2")
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({dest.name: {"etag": '"v19.2"'}}), encoding="utf-8")
+    before = manifest.read_text(encoding="utf-8")
+    monkeypatch.setattr("threatlens.cli._get_data_paths", lambda: (raw_dir, manifest))
+
+    class _Response:
+        status_code = 200
+        headers: dict = {"etag": '"v20.0"'}
+
+        def raise_for_status(self) -> None:
+            pass
+
+        def iter_bytes(self):
+            yield b"v20.0"
+
+    class _Stream:
+        def __enter__(self):
+            return _Response()
+
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setattr("httpx.stream", lambda method, url, **kwargs: _Stream())
+
+    result = runner.invoke(app, ["fetch", "attack"])
+
+    assert result.exit_code == 1
+    assert "newer snapshot exists" in result.output
+    assert "--force" in result.output
+    assert dest.read_bytes() == b"v19.2"
+    assert manifest.read_text(encoding="utf-8") == before

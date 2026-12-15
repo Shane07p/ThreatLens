@@ -7,7 +7,7 @@ rather than duplicates.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from importlib import resources
 
 from sqlalchemy import create_engine, make_url, text
@@ -210,11 +210,18 @@ def last_chain_run(conn: Connection) -> str | None:
 def record_ingest_run(
     conn: Connection,
     source: str,
-    version: str,
+    version: str | None,
     sha256: str,
     n_nodes: int,
     n_edges: int,
 ) -> int:
+    """Record one ingest run. `version` is None when the snapshot carries none.
+
+    Raises ValueError on an empty sha256: a run with no hash looks recorded but identifies
+    no bytes at all.
+    """
+    if not sha256:
+        raise ValueError(f"refusing to record a {source} ingest run without a sha256")
     return conn.execute(
         text("""
             INSERT INTO ingest_runs (source, version, sha256, node_count, edge_count)
@@ -342,6 +349,37 @@ def nodes_with_descriptions(conn: Connection) -> list[Node]:
     """All nodes that have a non-empty description (candidates for embedding)."""
     rows = conn.execute(_NODES_WITH_DESCRIPTIONS)
     return [_row_to_node(r) for r in rows]
+
+
+# Grouping by node scores every chunk, so this never uses the HNSW index. That is the
+# point: the index is approximate, and its results change with how it was built. An exact
+# scan of a few thousand chunks is cheap and always gives the same ranking.
+#
+# COLLATE "C" orders tied ids by byte, as Python does. The database's own collation
+# depends on how the server was set up, and may skip the dot in T1059.001.
+_NEAREST_NODES = text("""
+    SELECT node_id, max(1 - (embedding <=> CAST(:embedding AS vector))) AS score
+    FROM node_chunks
+    WHERE node_id <> ALL(:exclude)
+    GROUP BY node_id
+    ORDER BY score DESC, node_id COLLATE "C"
+    LIMIT :limit
+""")
+
+
+def nearest_nodes(
+    conn: Connection, embedding: list[float], limit: int, exclude: Collection[str] = ()
+) -> list[tuple[str, float]]:
+    """The `limit` nodes whose text is closest to `embedding`, as (node id, similarity).
+
+    Best first. A node scores as its single best chunk. Every kind of node is included.
+    Ids in `exclude` are left out before the limit applies, so they do not shorten the list.
+    """
+    rows = conn.execute(
+        _NEAREST_NODES,
+        {"embedding": str(embedding), "exclude": list(exclude), "limit": limit},
+    )
+    return [(r.node_id, r.score) for r in rows]
 
 
 # ── derived edges ────────────────────────────────────────────────────────────
