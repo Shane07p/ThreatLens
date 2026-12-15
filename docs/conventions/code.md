@@ -122,6 +122,11 @@ is a bug in our code, not a data problem.
 **Never swallow an exception to keep a number in a results table.** A crashed configuration
 is a blank cell, and a blank cell is honest.
 
+**A `try` wraps only the call that can fail.** A CLI command prints its success message after
+the `try`, not inside it: inside, a failure to print is reported as a failure of the work.
+`db init` once applied the schema and then exited 1 with "schema init failed" because the
+console could not encode ✔.
+
 **`logging`, never `print`.** One structured event per meaningful step. Debug-level for
 per-stage candidate counts — the fastest way to find why a configuration regressed is seeing
 where the candidate set collapsed.
