@@ -363,7 +363,7 @@ def fetch_attack(
 
     if entry.get("not_modified"):
         console.print(
-            f"[yellow]✔ Unchanged[/yellow] {dest.name} (HTTP 304 Not Modified) "
+            f"[yellow]✔ Unchanged[/yellow] {dest.name} (upstream has the same bytes) "
             f"sha256={entry['sha256'][:12]}...",
             soft_wrap=True,
         )
@@ -427,7 +427,7 @@ def fetch_mappings(
 
     if entry.get("not_modified"):
         console.print(
-            f"[yellow]✔ Unchanged[/yellow] {dest.name} (HTTP 304 Not Modified) "
+            f"[yellow]✔ Unchanged[/yellow] {dest.name} (upstream has the same bytes) "
             f"sha256={entry['sha256'][:12]}...",
             soft_wrap=True,
         )

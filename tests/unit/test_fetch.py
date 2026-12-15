@@ -1186,7 +1186,7 @@ def test_fetch_url_refuses_a_download_that_differs_from_the_pin(tmp_path, mock_h
 def test_fetch_url_refuses_a_changed_existing_snapshot_that_differs_from_the_pin(
     tmp_path, mock_httpx_stream
 ):
-    """The existing file stays byte-for-byte when the new download does not match the pin."""
+    """The existing file stays byte-for-byte when upstream has moved on from the pin."""
     dest = tmp_path / "snap.json"
     dest.write_bytes(b"pinned bytes")
     manifest = tmp_path / "manifest.json"
@@ -1198,7 +1198,7 @@ def test_fetch_url_refuses_a_changed_existing_snapshot_that_differs_from_the_pin
     )
     mock_httpx_stream([b"newer upstream bytes"])
 
-    with pytest.raises(ValueError, match="sha256"):
+    with pytest.raises(FileExistsError, match="newer snapshot"):
         fetch_url("https://example/snap.json", dest, manifest_path=manifest)
 
     assert dest.read_bytes() == b"pinned bytes"
@@ -1227,3 +1227,45 @@ def test_fetch_url_force_replaces_the_pin(tmp_path, mock_httpx_stream):
 
     assert dest.read_bytes() == b"newer upstream bytes"
     assert res["sha256"] == hashlib.sha256(b"newer upstream bytes").hexdigest()
+
+
+@pytest.mark.parametrize(
+    "validators",
+    [{"etag": "v1"}, {"last_modified": "Wed, 05 Aug 2026 22:56:42 GMT"}],
+    ids=["etag", "last-modified"],
+)
+def test_fetch_url_never_replaces_an_existing_snapshot_without_force(
+    tmp_path, mock_httpx_stream, validators
+):
+    """A cached validator turned the existing-file refusal into a conditional request, and a
+    changed upstream's 200 was written over the snapshot. Without --force the file must
+    stay, whether or not the manifest pins a hash for it."""
+    dest = tmp_path / "snap.json"
+    dest.write_bytes(b"snapshot bytes")
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({dest.name: validators}), encoding="utf-8")
+    mock_httpx_stream([b"newer upstream bytes"])
+
+    with pytest.raises(FileExistsError, match="newer snapshot exists.*--force"):
+        fetch_url("https://example/snap.json", dest, manifest_path=manifest)
+
+    assert dest.read_bytes() == b"snapshot bytes"
+    assert _find_temp_files(tmp_path) == []
+
+
+def test_fetch_url_reports_unchanged_when_upstream_ignores_the_validators(
+    tmp_path, mock_httpx_stream
+):
+    """A server may answer a conditional request with 200 and the same bytes. That is not
+    a newer snapshot: report it unchanged, exactly as a 304 would be."""
+    dest = tmp_path / "snap.json"
+    dest.write_bytes(b"snapshot bytes")
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({dest.name: {"etag": "v1"}}), encoding="utf-8")
+    mock_httpx_stream([b"snapshot ", b"bytes"])
+
+    result = fetch_url("https://example/snap.json", dest, manifest_path=manifest)
+
+    assert result["not_modified"] is True
+    assert result["sha256"] == hashlib.sha256(b"snapshot bytes").hexdigest()
+    assert dest.read_bytes() == b"snapshot bytes"
