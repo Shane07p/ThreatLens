@@ -226,12 +226,15 @@ def ingest_cves(
     kev_ids: set[str] | None = None,
     version: str | None = None,
 ) -> tuple[int, int]:
-    """Parse the NVD snapshot and upsert CVE nodes into the graph.
+    """Parse the NVD snapshot and make the graph's CVE nodes match it.
 
     Reads ``nvd-scoped.json`` (format: ``{"vulnerabilities": [...]}``) produced
     by ``threatlens fetch nvd``.  Each record is parsed with `parse_cve_record`,
     and CVEs appearing in the CISA KEV catalog get ``attrs["kev"] = True`` —
     a genuine triage signal worth surfacing in answers.
+
+    A CVE the snapshot no longer has is removed, with its `ENABLES` edges. CVEs that
+    remain keep theirs.
 
     ``version`` is recorded in ``ingest_runs`` as given: the snapshot's fetch date, or
     None. The snapshot's own ``"version"`` field is the NVD API format, not a version
@@ -239,10 +242,14 @@ def ingest_cves(
 
     Returns (node_count, kev_count).
     """
-    from threatlens.graph.store import record_ingest_run, upsert_nodes
+    from threatlens.graph.store import record_ingest_run, replace_snapshot
 
     raw = json.loads(nvd_path.read_text(encoding="utf-8"))
-    vulnerabilities = raw.get("vulnerabilities", [])
+    vulnerabilities = raw.get("vulnerabilities") if isinstance(raw, dict) else None
+    if not isinstance(vulnerabilities, list):
+        raise ValueError(
+            f"{nvd_path.name} is not an NVD snapshot: it has no 'vulnerabilities' list"
+        )
 
     nodes: list[Node] = []
     kev_count = 0
@@ -263,7 +270,17 @@ def ingest_cves(
 
         nodes.append(node)
 
-    n_nodes = upsert_nodes(conn, nodes)
+    # The refresh below removes every CVE this snapshot lacks, so an empty one would empty
+    # the graph. NVD returning nothing is a failed fetch, never every CVE leaving scope.
+    if not nodes:
+        raise ValueError(
+            f"{nvd_path.name} has no usable CVE records ({len(vulnerabilities)} in the "
+            "file); refusing to remove every CVE from the graph"
+        )
+
+    n_nodes, _, removed, _ = replace_snapshot(conn, ["cve"], [], nodes, [])
+    if removed:
+        log.info("removed %d CVE nodes that this snapshot no longer has", removed)
     record_ingest_run(conn, "nvd", version, sha256, n_nodes, 0)
 
     if skipped:

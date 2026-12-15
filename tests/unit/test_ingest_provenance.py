@@ -113,8 +113,10 @@ def recorded_runs(monkeypatch) -> list[tuple]:
     """Capture record_ingest_run calls and stub the writes around them."""
     runs: list[tuple] = []
     monkeypatch.setattr("threatlens.graph.store.record_ingest_run", lambda *a: runs.append(a))
-    monkeypatch.setattr("threatlens.graph.store.upsert_nodes", lambda conn, nodes: len(nodes))
-    monkeypatch.setattr("threatlens.graph.store.upsert_edges", lambda conn, edges: len(edges))
+    monkeypatch.setattr(
+        "threatlens.graph.store.replace_snapshot",
+        lambda conn, node_kinds, edge_kinds, nodes, edges: (len(nodes), len(edges), 0, 0),
+    )
     monkeypatch.setattr("threatlens.graph.store.get_node", lambda conn, node_id: object())
     return runs
 

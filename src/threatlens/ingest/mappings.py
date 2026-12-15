@@ -220,7 +220,10 @@ def ingest_mappings(
     conn: Connection,
     version: str | None = None,
 ) -> tuple[int, int]:
-    """Parse mappings CSV, filter against existing nodes, upsert ENABLES edges.
+    """Parse mappings CSV, filter against existing nodes, and replace the ENABLES edges.
+
+    Every `ENABLES` edge comes from this file, so the set is rewritten rather than merged:
+    a mapping removed upstream disappears on the next ingest.
 
     The drop count is the one number that matters: if it is large, the ATT&CK
     snapshot and the mappings snapshot are out of step, and the graph is quietly
@@ -231,9 +234,15 @@ def ingest_mappings(
 
     Returns (edge_count, dropped_count).
     """
-    from threatlens.graph.store import get_node, record_ingest_run, upsert_edges
+    from threatlens.graph.store import get_node, record_ingest_run, replace_snapshot
 
     edges, skipped_rows = parse_mappings_csv(mappings_path)
+    # Parsing already refuses rows that yield nothing. A file with no rows at all would
+    # otherwise reach the rewrite below and remove every ENABLES edge.
+    if not edges:
+        raise ValueError(
+            f"{mappings_path.name} has no mappings; refusing to remove every ENABLES edge"
+        )
 
     if skipped_rows:
         log.info("skipped %d CSV rows with no CVE ID", skipped_rows)
@@ -265,7 +274,9 @@ def ingest_mappings(
         )
 
     total_dropped = len(dropped_technique) + len(dropped_source)
-    n_edges = upsert_edges(conn, resolvable)
+    _, n_edges, _, removed = replace_snapshot(conn, [], ["ENABLES"], [], resolvable)
+    if removed:
+        log.info("removed %d ENABLES edges that this mappings file no longer has", removed)
     record_ingest_run(conn, SOURCE, version, sha256, 0, n_edges)
 
     return n_edges, total_dropped

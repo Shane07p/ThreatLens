@@ -146,6 +146,67 @@ def upsert_edges(conn: Connection, edges: Iterable[Edge]) -> int:
     return len(rows)
 
 
+_OWNED_EDGE_KEYS = text("SELECT src, dst, kind FROM edges WHERE kind = ANY(:kinds)")
+_DELETE_OWNED_EDGES = text("DELETE FROM edges WHERE kind = ANY(:kinds)")
+_DELETE_STALE_NODES = text("""
+    DELETE FROM nodes WHERE kind = ANY(:kinds) AND NOT (id = ANY(:keep)) RETURNING id
+""")
+
+
+def replace_snapshot(
+    conn: Connection,
+    node_kinds: list[str],
+    edge_kinds: list[str],
+    nodes: Iterable[Node],
+    edges: Iterable[Edge],
+) -> tuple[int, int, int, int]:
+    """Make the rows one ingest step owns match its new snapshot exactly.
+
+    Upserting alone never removes anything, so a technique revoked upstream, a relationship
+    withdrawn or a CVE dropped from scope would survive every refresh. Here the step's
+    nodes that the snapshot no longer has are deleted, its edges are rewritten, and the
+    snapshot's rows are upserted.
+
+    Ownership is by kind: `node_kinds` and `edge_kinds` are what this step publishes, and
+    nothing else is touched. A node outside the snapshot takes every edge attached to it
+    with it, whichever step wrote that edge, because an edge to a node that no longer exists
+    is stale too. Nodes that remain keep their other steps' edges and their embedding
+    chunks, which is why surviving nodes are upserted rather than deleted and reinserted.
+
+    Runs in the caller's transaction. Inside one, readers keep seeing the previous snapshot
+    until it commits, and a failure part-way rolls back to it.
+
+    Returns (nodes written, edges written, nodes removed, edges removed).
+    """
+    nodes, edges = list(nodes), list(edges)
+
+    removed_edges = 0
+    if edge_kinds:
+        old = {tuple(r) for r in conn.execute(_OWNED_EDGE_KEYS, {"kinds": edge_kinds})}
+        removed_edges = len(old - {(e.src, e.dst, e.kind) for e in edges})
+
+    removed_nodes = 0
+    if node_kinds:
+        keep = [n.id for n in nodes]
+        removed_nodes = len(
+            conn.execute(_DELETE_STALE_NODES, {"kinds": node_kinds, "keep": keep}).all()
+        )
+    if edge_kinds:
+        conn.execute(_DELETE_OWNED_EDGES, {"kinds": edge_kinds})
+
+    return upsert_nodes(conn, nodes), upsert_edges(conn, edges), removed_nodes, removed_edges
+
+
+_LAST_CHAIN_RUN = text(
+    "SELECT version FROM ingest_runs WHERE source = 'chains' ORDER BY id DESC LIMIT 1"
+)
+
+
+def last_chain_run(conn: Connection) -> str | None:
+    """The version recorded by the most recent CHAINS_TO derivation, or None if none ran."""
+    return conn.execute(_LAST_CHAIN_RUN).scalar_one_or_none()
+
+
 def record_ingest_run(
     conn: Connection,
     source: str,

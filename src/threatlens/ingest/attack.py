@@ -44,6 +44,11 @@ RELATIONSHIP_EDGES = {
     ("subtechnique-of", "technique", "technique"): ("SUBTECHNIQUE_OF", False),
 }
 
+# What an ATT&CK refresh owns: every node kind it creates and every edge kind it publishes.
+# CVE nodes, ENABLES and the derived CHAINS_TO belong to other steps and are left alone.
+ATTACK_NODE_KINDS = sorted(set(STIX_KIND.values()))
+ATTACK_EDGE_KINDS = ["BELONGS_TO", *sorted({kind for kind, _ in RELATIONSHIP_EDGES.values()})]
+
 # Relationship types we model at all. A type outside this set is out of scope, not
 # "skipped" — conflating the two would make the skipped count meaningless on the real
 # bundle, where thousands of `detects` relationships exist that we deliberately ignore.
@@ -308,16 +313,34 @@ def parse_bundle(path: Path) -> Graph:
 
 
 def ingest_attack(path: Path, sha256: str, conn: Connection) -> tuple[int, int]:
-    """Parse the bundle and write it. Returns (node_count, edge_count).
+    """Parse the bundle and make the graph's ATT&CK part match it. Returns (nodes, edges).
 
-    Nodes go first — edges carry foreign keys pointing at them.
+    A refresh, not just a load: a technique revoked or a relationship withdrawn since the
+    last release is removed, with its edges, in the caller's transaction. The bundle is
+    parsed before anything is written, so an unreadable file changes nothing. If CHAINS_TO
+    had been derived, it is re-derived from the new release at the same threshold.
     """
-    from threatlens.graph.store import record_ingest_run, upsert_edges, upsert_nodes
+    from threatlens.graph.store import record_ingest_run, replace_snapshot
+    from threatlens.ingest.chains import rederive_if_derived
 
     graph = parse_bundle(path)
-    n_nodes = upsert_nodes(conn, graph.nodes)
-    n_edges = upsert_edges(conn, graph.edges)
+    # The refresh below removes everything this bundle lacks, so an empty one would wipe
+    # the ATT&CK part of the graph. An empty release is a broken file, never upstream intent.
+    if not graph.nodes:
+        raise ValueError(
+            f"{path.name} has no usable ATT&CK objects; refusing to remove the graph's ATT&CK data"
+        )
+    n_nodes, n_edges, removed_nodes, removed_edges = replace_snapshot(
+        conn, ATTACK_NODE_KINDS, ATTACK_EDGE_KINDS, graph.nodes, graph.edges
+    )
     record_ingest_run(conn, "attack-stix", graph.version, sha256, n_nodes, n_edges)
     if graph.skipped:
         log.info("skipped %d objects (revoked, deprecated, or dangling)", graph.skipped)
+    if removed_nodes or removed_edges:
+        log.info(
+            "removed %d nodes and %d edges that this release no longer has",
+            removed_nodes,
+            removed_edges,
+        )
+    rederive_if_derived(conn)
     return n_nodes, n_edges

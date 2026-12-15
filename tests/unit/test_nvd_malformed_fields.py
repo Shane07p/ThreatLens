@@ -122,7 +122,10 @@ def test_ingest_reports_how_many_records_lost_data(tmp_path, monkeypatch, caplog
         ),
         encoding="utf-8",
     )
-    monkeypatch.setattr("threatlens.graph.store.upsert_nodes", lambda conn, nodes: len(nodes))
+    monkeypatch.setattr(
+        "threatlens.graph.store.replace_snapshot",
+        lambda conn, node_kinds, edge_kinds, nodes, edges: (len(list(nodes)), 0, 0, 0),
+    )
     monkeypatch.setattr("threatlens.graph.store.record_ingest_run", lambda *a, **k: 1)
 
     with caplog.at_level(logging.WARNING, logger="threatlens.ingest.nvd"):

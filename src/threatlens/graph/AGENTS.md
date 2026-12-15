@@ -12,7 +12,8 @@ function to `store.py` and call it.
   including one-off scripts. No f-strings, no `%` formatting, no string concatenation.
 - **`schema.sql` must be safe to re-run.** Every statement is `IF NOT EXISTS`, because
   `threatlens db init` applies it to databases that already have it.
-- **Writes are upserts on the primary key.** `edges` is keyed on `(src, dst, kind)`, so a
+- **Writes are upserts on the primary key**, and a refresh goes through `replace_snapshot`,
+  which deletes only the calling step's stale rows. `edges` is keyed on `(src, dst, kind)`, so a
   duplicate edge cannot exist. Do not add a `DISTINCT` to guard against one — it can never
   fire, and an earlier one survived mutation testing for exactly that reason.
 - **Query-time reads never write.** Anything that changes the graph belongs to ingestion.
