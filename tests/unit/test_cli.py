@@ -160,6 +160,28 @@ def test_doctor_command_failure(mock_get_engine, mock_subprocess_run, tmp_path, 
     assert "Remedy Suggestions" in result.output
 
 
+@patch("subprocess.run")
+@patch("threatlens.graph.store.get_engine")
+def test_doctor_json_exits_nonzero_when_a_check_fails(
+    mock_get_engine, mock_subprocess_run, tmp_path, monkeypatch
+):
+    """A script reads the exit code, not the JSON. `--json` used to report a failed
+    check as `"status": "error"` and then exit 0, so CI and setup scripts saw success."""
+    monkeypatch.setattr(
+        "threatlens.cli._get_data_paths",
+        lambda: (tmp_path / "raw", tmp_path / "manifest.json"),
+    )
+    mock_get_engine.side_effect = RuntimeError("DB down")
+    mock_subprocess_run.return_value = MagicMock(returncode=0)
+
+    result = runner.invoke(app, ["doctor", "--json"])
+
+    assert result.exit_code == 1
+    parsed = json.loads(result.stdout)
+    assert parsed["status"] == "error"
+    assert [c["name"] for c in parsed["checks"] if not c["ok"]] == ["Database Connection"]
+
+
 def test_fetch_list_command_plain():
     result = runner.invoke(app, ["fetch", "list"])
     assert result.exit_code == 0
@@ -672,3 +694,88 @@ def test_ingest_mappings_records_the_parsed_files_hash_and_snapshot_date(tmp_pat
         mock_conn,
         version="2026-08-31",
     )
+
+
+def test_fetch_attack_on_a_clean_clone_leaves_the_manifest_untouched_when_the_hash_differs(
+    tmp_path, monkeypatch
+):
+    """A fresh download whose hash differs from the pin must fail loudly and change nothing:
+    committing the rewritten manifest by accident would make every number measured on the
+    pinned release unreproducible."""
+    import hashlib
+
+    raw_dir = tmp_path / "raw"
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps({"enterprise-attack.json": {"sha256": hashlib.sha256(b"v19.2").hexdigest()}}),
+        encoding="utf-8",
+    )
+    before = manifest.read_text(encoding="utf-8")
+    monkeypatch.setattr("threatlens.cli._get_data_paths", lambda: (raw_dir, manifest))
+
+    class _Response:
+        status_code = 200
+        headers: dict = {}
+
+        def raise_for_status(self) -> None:
+            pass
+
+        def iter_bytes(self):
+            yield b"v20.0"
+
+    class _Stream:
+        def __enter__(self):
+            return _Response()
+
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setattr("httpx.stream", lambda method, url, **kwargs: _Stream())
+
+    result = runner.invoke(app, ["fetch", "attack"])
+
+    assert result.exit_code == 1
+    assert "sha256" in result.output
+    assert manifest.read_text(encoding="utf-8") == before
+    assert not (raw_dir / "enterprise-attack.json").exists()
+
+
+def test_fetch_attack_does_not_replace_the_snapshot_when_upstream_changed(tmp_path, monkeypatch):
+    """The case that bit: the snapshot is pinned with an ETag, so `fetch attack` sent a
+    conditional request and wrote a changed upstream over it. Without --force it must stop,
+    say a newer snapshot exists, and leave the file and the manifest alone."""
+    raw_dir = tmp_path / "raw"
+    raw_dir.mkdir()
+    dest = raw_dir / "enterprise-attack.json"
+    dest.write_bytes(b"v19.2")
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({dest.name: {"etag": '"v19.2"'}}), encoding="utf-8")
+    before = manifest.read_text(encoding="utf-8")
+    monkeypatch.setattr("threatlens.cli._get_data_paths", lambda: (raw_dir, manifest))
+
+    class _Response:
+        status_code = 200
+        headers: dict = {"etag": '"v20.0"'}
+
+        def raise_for_status(self) -> None:
+            pass
+
+        def iter_bytes(self):
+            yield b"v20.0"
+
+    class _Stream:
+        def __enter__(self):
+            return _Response()
+
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setattr("httpx.stream", lambda method, url, **kwargs: _Stream())
+
+    result = runner.invoke(app, ["fetch", "attack"])
+
+    assert result.exit_code == 1
+    assert "newer snapshot exists" in result.output
+    assert "--force" in result.output
+    assert dest.read_bytes() == b"v19.2"
+    assert manifest.read_text(encoding="utf-8") == before
