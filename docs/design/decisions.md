@@ -521,3 +521,25 @@ gain that appears only on the full set has to be visible as such. The main branc
 - The README intro no longer promises to predict "what an attacker does next". That rests on
   inferred `CHAINS_TO` edges, which D19 says must not be presented as observed sequences.
 - The roadmap (#56) lists #51 under optional work. Reviving it needs rows A–D measured first.
+
+---
+
+### D26 — Dense search is exact, and queries carry no instruction prefix
+
+**Phase 3 said:** rank with the HNSW cosine index, and check with `EXPLAIN` that it is used.
+
+**We do:** score every chunk and rank nodes by their best one (#38). Queries are encoded as
+given, without the instruction prefix BGE models accept. Both hold for every row.
+
+**Why:** HNSW is approximate. Its results depend on the order the index was built in and on
+`ef_search`, so a rebuild could move the baseline with no change to the code. The ATT&CK graph
+has 1,839 chunks, and scanning all of them took about 15 ms. The BGE model card recommends the
+prefix for short queries against long passages and says v1.5 loses only slightly without it. Our
+main query is a CVE description, which is itself a passage.
+
+**Consequences:**
+- The scan grows with the number of chunks. If it ever dominates latency, the index has to be
+  introduced for every row at once.
+- The prefix was not measured here. It may be compared on dev queries before the settings are
+  frozen, and any change applies to every row.
+- The HNSW index stays in `schema.sql`, unused by ranking.
