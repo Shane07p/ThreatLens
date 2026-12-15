@@ -28,8 +28,8 @@ class RetrievalQuery:
 
     `text` is what gets searched. For a CVE it is the description, never the id: matching
     an id string is not retrieval.
-    `target_kind` is the kind of node being asked for, such as "technique". Naive vector
-    search ignores it on purpose.
+    `target_kind` is the kind of node being asked for, such as "technique". Only a
+    configuration that filters uses it. Naive vector search ignores it on purpose.
     `limit` is the length of the ranking. Reciprocal rank depends on it, so every row of a
     table must use the same one.
     `exclude_ids` are never returned. A CVE's own node is the best match for its own
@@ -47,9 +47,14 @@ class RetrievalQuery:
 
 @dataclass(frozen=True)
 class RetrievalConfig:
-    """Which components run. With none switched on, it is naive vector search."""
+    """Which components run. With none switched on, it is naive vector search.
+
+    `filter_to_target` searches only nodes of the query's `target_kind`. It follows the query
+    instead of always meaning techniques, because some questions ask for mitigations or groups.
+    """
 
     name: str
+    filter_to_target: bool = False
 
 
 @dataclass(frozen=True)
@@ -109,7 +114,8 @@ def retrieve(
     start = perf_counter()
     embedding = resources.encoder.encode([query.text])[0]
     encoded = perf_counter()
-    found = nearest_nodes(conn, embedding, query.limit, query.exclude_ids)
+    kind = query.target_kind if config.filter_to_target else None
+    found = nearest_nodes(conn, embedding, query.limit, query.exclude_ids, kind)
     searched = perf_counter()
 
     logger.debug("config %s: dense search found %d nodes", config.name, len(found))

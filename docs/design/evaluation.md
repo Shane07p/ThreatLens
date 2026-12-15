@@ -104,12 +104,17 @@ every row differs by exactly one component. The table below is laid out for Tabl
 | # | Configuration | hit@1 | hit@5 | recall@5 | MRR | path_correct | groundedness | p50 latency |
 |---|---|---|---|---|---|---|---|---|
 | A | Vector search only (naive RAG baseline) | | | | — | — | | |
+| A′ | + only the kind of node asked for (strong baseline) | | | | — | — | | |
 | B | + BM25 hybrid (RRF) | | | | | — | | |
 | C | + graph traversal (GraphRAG) | | | | | | | |
 | D | + cross-encoder reranking | | | | | | | |
 | E | + agentic re-query (full system) | | | | | | | |
 
 Fill with real measured numbers. An empty cell is honest; a guessed cell is fraud.
+
+**B builds on A′, not on A** ([decisions.md](decisions.md) D27). The filter follows the question:
+techniques in Table 1, and mitigations, groups or tactics in Table 2. It is part of the
+configuration and never of the scoring. Dropping other kinds while scoring would turn A into A′.
 
 **One LLM provider per table.** Configs A–D are LLM-free; any row that uses an LLM uses the
 same provider and model as every other row in that table. Mixing providers across rows

@@ -48,12 +48,13 @@ Design detail lives in [retrieval.md](../design/retrieval.md); this doc is the b
 8. **Configs B, C, D** in `eval/configs.py`, each differing from the previous by exactly one
    component:
 
-   | Config | Anchor | Traversal | Dense | BM25 | RRF | Rerank |
-   |---|---|---|---|---|---|---|
-   | A | vector only | — | ✅ | — | — | — |
-   | B | vector only | — | ✅ | ✅ | ✅ | — |
-   | C | regex + vector | ✅ | ✅ | ✅ | ✅ | — |
-   | D | regex + vector | ✅ | ✅ | ✅ | ✅ | ✅ |
+   | Config | Anchor | Traversal | Dense | Kind filter | BM25 | RRF | Rerank |
+   |---|---|---|---|---|---|---|---|
+   | A | vector only | — | ✅ | — | — | — | — |
+   | A′ | vector only | — | ✅ | ✅ | — | — | — |
+   | B | vector only | — | ✅ | ✅ | ✅ | ✅ | — |
+   | C | regex + vector | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+   | D | regex + vector | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
    One variable per row, or the table proves nothing.
 

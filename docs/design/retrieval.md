@@ -5,7 +5,7 @@ Six stages. Stage 2 is the differentiator — it is the thing naive vector RAG c
 ## The interface
 
 Configs A–D all go through one function in `retrieval/pipeline.py`, and only `config` changes
-between rows. Today it runs config A. Each later component adds its own switch to
+between rows. Today it runs configs A and A′. Each later component adds its own switch to
 `RetrievalConfig`, and anything it has to load to `Resources`.
 
 ```python

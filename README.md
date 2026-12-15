@@ -159,6 +159,7 @@ measured independently:
 | # | Configuration | hit@1 | hit@5 | recall@5 | MRR | Groundedness |
 |---|---|---|---|---|---|---|
 | A | Vector search only (naive RAG baseline) | — | — | — | — | — |
+| A′ | + only the kind of node asked for (strong baseline) | — | — | — | — | — |
 | B | + BM25 hybrid (RRF) | — | — | — | — | — |
 | C | + graph traversal (GraphRAG) | — | — | — | — | — |
 | D | + cross-encoder reranking | — | — | — | — | — |
