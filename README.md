@@ -156,13 +156,13 @@ The point of the project. The CVE→ATT&CK Mappings Explorer provides labelled g
 20% is held out and frozen before any retrieval code is written. Each retrieval component is
 measured independently:
 
-| # | Configuration | recall@1 | recall@5 | MRR | Groundedness |
-|---|---|---|---|---|---|
-| A | Vector search only (naive RAG baseline) | — | — | — | — |
-| B | + BM25 hybrid (RRF) | — | — | — | — |
-| C | + graph traversal (GraphRAG) | — | — | — | — |
-| D | + cross-encoder reranking | — | — | — | — |
-| E | + agentic re-query (full system) | — | — | — | — |
+| # | Configuration | hit@1 | hit@5 | recall@5 | MRR | Groundedness |
+|---|---|---|---|---|---|---|
+| A | Vector search only (naive RAG baseline) | — | — | — | — | — |
+| B | + BM25 hybrid (RRF) | — | — | — | — | — |
+| C | + graph traversal (GraphRAG) | — | — | — | — | — |
+| D | + cross-encoder reranking | — | — | — | — | — |
+| E | + agentic re-query (full system) | — | — | — | — | — |
 
 Numbers land as the phases complete. Empty cells are honest; guessed cells would not be.
 
