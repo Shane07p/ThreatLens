@@ -13,8 +13,8 @@ deliverable** — not the code.
 2. **Embed.** `BAAI/bge-small-en-v1.5`, 384 dims, CPU, MIT licensed, ~33M params.
 
    Chunk before embedding — the model truncates at 512 tokens and several technique
-   descriptions exceed it ([decisions.md](../design/decisions.md) D6). Write chunks to `node_chunks`,
-   embed each, index with HNSW cosine.
+   descriptions exceed it ([decisions.md](../design/decisions.md) D6). Write chunks to `node_chunks`
+   and embed each.
 
    ```python
    from sentence_transformers import SentenceTransformer
@@ -25,13 +25,11 @@ deliverable** — not the code.
    Embed the text for every node kind: techniques, CVEs, mitigations, actors, software.
    Batch the encode calls; one call per chunk is an hour instead of minutes.
 
-3. **Bare top-k search.** `retrieval/vector.py`:
-   ```sql
-   SELECT node_id, 1 - (embedding <=> %(q)s) AS sim
-   FROM node_chunks ORDER BY embedding <=> %(q)s LIMIT %(k)s;
-   ```
-   Aggregate to node level by max similarity. **No graph traversal. No BM25. No reranking.**
-   That is the point — this row is the strawman, and it must be a fair strawman.
+3. **Bare top-k search.** `retrieve` in `retrieval/pipeline.py`, over `nearest_nodes` in
+   `graph/store.py`. A node scores as its most similar chunk. The scan is exact, not through the
+   HNSW index ([retrieval.md](../design/retrieval.md#the-interface)).
+   **No graph traversal. No BM25. No reranking.** That is the point — this row is the strawman,
+   and it must be a fair strawman.
 
 4. **Minimal harness.** `eval/harness.py` + `eval/configs.py` with config `A` only. It uses
    the metric functions written in Phase 2 and emits the same result JSON that Phase 5 will
@@ -78,7 +76,7 @@ uv run pytest -m "not eval"
 ## Done when
 
 - [ ] Every node with text has ≥1 embedded chunk
-- [ ] HNSW index exists and is used (check `EXPLAIN`)
+- [ ] Dense search is exact: the same ranking however the index was built
 - [ ] `threatlens eval --config A --eval-mode` runs end to end on the full holdout
 - [ ] Row A of the ablation table in [evaluation.md](../design/evaluation.md) is filled with real
       numbers **and** n + confidence interval
