@@ -9,6 +9,7 @@ dependencies = [
     "pgvector>=0.5.1",
     "psycopg[binary]>=3.3.9",
     "python-dotenv>=1.2.4",
+    "rank-bm25>=0.2.2",
     "sentence-transformers>=6.3.0",
     "sqlalchemy>=2.1.10",
     "stix2>=3.0.2",
@@ -80,6 +81,10 @@ disallow_untyped_defs = true
 disallow_incomplete_defs = true
 warn_unused_ignores = true
 warn_redundant_casts = true
+
+[[tool.mypy.overrides]]
+module = "rank_bm25"  # ships no type information
+ignore_missing_imports = true
 
 [tool.mutmut]
 # Mutation testing: mutmut makes small deliberate bugs in this code and checks a test fails

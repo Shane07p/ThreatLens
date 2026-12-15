@@ -66,8 +66,9 @@ and out-of-scope is never counted as loss.
 `load_encoder` as the only place real weights load.
 `pipeline.py`: `retrieve`, the one entry point every configuration goes through, with
 `RetrievalQuery` in and `RetrievalResult` out. It runs vector search today, over every
-kind of node or only the kind asked for. BM25, fusion,
-graph retrieval, and reranking are planned.
+kind of node or only the kind asked for, and optionally fuses it with keyword search.
+`bm25.py`: `BM25Index`, `load_bm25_index`, `tokenize`. `fusion.py`: `reciprocal_rank_fusion`.
+Graph retrieval and reranking are planned.
 
 **Invariant:** no LangChain or LangGraph imports. **Known violation:** `embed_nodes` writes
 `node_chunks`, though retrieval is meant to be read-only. It belongs in `ingest/`.
