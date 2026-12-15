@@ -24,6 +24,23 @@ from threatlens.graph.store import (
 logger = logging.getLogger(__name__)
 
 MODEL_NAME = "BAAI/bge-small-en-v1.5"
+
+# A commit, not a branch: weights updated upstream would change every stored vector and every
+# published number. After changing it, re-run `threatlens embed`.
+MODEL_REVISION = "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a"
+
+# The files that decide what the model computes. All of them have to be in the local cache
+# before it is trusted, because the library does not always fail when one is missing: without
+# modules.json it falls back to mean pooling and returns different vectors with no error.
+MODEL_FILES = (
+    "modules.json",
+    "1_Pooling/config.json",
+    "config.json",
+    "sentence_bert_config.json",
+    "tokenizer.json",
+    "model.safetensors",
+)
+
 EMBEDDING_DIM = 384
 MAX_CHUNK_WORDS = 300
 SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
@@ -38,11 +55,21 @@ class Encoder(Protocol):
 def load_encoder() -> Encoder:
     """Load the real SentenceTransformer model (CPU only).
 
-    Expensive — call once and pass the result around. Never called in unit tests.
+    Expensive — call once and pass the result around. Unit tests never load real weights.
+
+    Always the same pinned revision. Downloads it the first time, and makes no network
+    request once the local copy is complete.
     """
+    from huggingface_hub import try_to_load_from_cache
     from sentence_transformers import SentenceTransformer
 
-    model = SentenceTransformer(MODEL_NAME, device="cpu")
+    complete = all(
+        isinstance(try_to_load_from_cache(MODEL_NAME, name, revision=MODEL_REVISION), str)
+        for name in MODEL_FILES
+    )
+    model = SentenceTransformer(
+        MODEL_NAME, revision=MODEL_REVISION, device="cpu", local_files_only=complete
+    )
 
     class _Wrapper:
         def encode(self, texts: list[str]) -> list[list[float]]:

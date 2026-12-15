@@ -28,8 +28,10 @@ retrieve(conn, query: RetrievalQuery, config: RetrievalConfig, resources: Resour
 - **Stages** record how many candidates came out of each step and how long it took. Timings are
   ignored when two results are compared, so a determinism check can use `==`.
 
-Two choices hold for every row:
+Three choices hold for every row:
 
+- **The embedding model is pinned to a commit** (`MODEL_REVISION` in `retrieval/embed.py`), so an
+  upstream update cannot change a published number. Once downloaded, it loads without the network.
 - **Dense search is exact.** It scans every chunk instead of using the HNSW index, whose results
   are approximate and change with how the index was built.
 - **No BGE instruction prefix on queries.** The model card recommends it for short queries
