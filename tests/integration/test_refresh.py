@@ -289,3 +289,69 @@ def test_a_mapping_removed_upstream_disappears_and_its_nodes_stay(conn, tmp_path
     assert has_edge(conn, "cve:CVE-2021-44228", "technique:T1059", "ENABLES")
     assert has_edge(conn, "cve:CVE-2024-0001", "technique:T1190", "ENABLES")
     assert get_node(conn, "cve:CVE-2021-44228") is not None
+
+
+# --- empty snapshots -----------------------------------------------------------------
+#
+# A refresh removes whatever the new snapshot lacks, so a snapshot that yields nothing
+# would remove everything its step owns. That is never what upstream meant: it is a failed
+# download, an error payload, or a truncated file. Each step must refuse it before writing.
+
+
+def graph_rows(conn) -> tuple[list, list]:
+    nodes = conn.execute(text("SELECT id FROM nodes ORDER BY id")).all()
+    edges = conn.execute(text("SELECT src, dst, kind FROM edges ORDER BY 1, 2, 3")).all()
+    return nodes, edges
+
+
+def loaded_graph(conn, tmp_path: Path) -> tuple[list, list]:
+    """ATT&CK, CVEs and one mapping loaded. Returns the rows, to compare against later."""
+    ingest_attack(BUNDLE, "v1", conn)
+    ingest_cves(nvd_snapshot(tmp_path), "n1", conn)
+    ingest_mappings(write_mappings(tmp_path, ["CVE-2021-44228,T1059,T1190,,,"]), "m1", conn)
+    rows = graph_rows(conn)
+    assert rows[0] and rows[1]
+    return rows
+
+
+@pytest.mark.parametrize(
+    ("snapshot", "refusal"),
+    [
+        ({}, "no 'vulnerabilities' list"),
+        ([], "no 'vulnerabilities' list"),
+        ({"vulnerabilities": []}, "no usable CVE records"),
+        ({"vulnerabilities": [{"not": "a cve"}]}, "no usable CVE records"),
+    ],
+    ids=["no-envelope", "json-array", "empty-list", "only-unusable-records"],
+)
+def test_an_nvd_snapshot_with_no_cves_is_refused_and_changes_nothing(
+    conn, tmp_path, snapshot, refusal
+):
+    """`fetch nvd` itself writes an empty list when NVD returns no records for the
+    requested ids. That is an upstream failure, not every CVE leaving scope."""
+    before = loaded_graph(conn, tmp_path)
+    path = tmp_path / "nvd-bad.json"
+    path.write_text(json.dumps(snapshot), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=refusal):
+        ingest_cves(path, "n2", conn)
+
+    assert graph_rows(conn) == before
+
+
+def test_an_attack_bundle_with_no_objects_is_refused_and_changes_nothing(conn, tmp_path):
+    before = loaded_graph(conn, tmp_path)
+
+    with pytest.raises(ValueError, match="no usable ATT&CK objects"):
+        ingest_attack(write_bundle(tmp_path, []), "v2", conn)
+
+    assert graph_rows(conn) == before
+
+
+def test_a_header_only_mappings_file_is_refused_and_changes_nothing(conn, tmp_path):
+    before = loaded_graph(conn, tmp_path)
+
+    with pytest.raises(ValueError, match="no mappings"):
+        ingest_mappings(write_mappings(tmp_path, []), "m2", conn)
+
+    assert graph_rows(conn) == before

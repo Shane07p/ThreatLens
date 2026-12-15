@@ -324,6 +324,12 @@ def ingest_attack(path: Path, sha256: str, conn: Connection) -> tuple[int, int]:
     from threatlens.ingest.chains import rederive_if_derived
 
     graph = parse_bundle(path)
+    # The refresh below removes everything this bundle lacks, so an empty one would wipe
+    # the ATT&CK part of the graph. An empty release is a broken file, never upstream intent.
+    if not graph.nodes:
+        raise ValueError(
+            f"{path.name} has no usable ATT&CK objects; refusing to remove the graph's ATT&CK data"
+        )
     n_nodes, n_edges, removed_nodes, removed_edges = replace_snapshot(
         conn, ATTACK_NODE_KINDS, ATTACK_EDGE_KINDS, graph.nodes, graph.edges
     )

@@ -32,6 +32,9 @@ time. (LLM provider calls are a separate concern and belong to `llm/`.)
   revoked upstream would survive every refresh. Re-running the *same* snapshot must still
   leave every count unchanged. Never delete another step's kinds, and never delete and
   reinsert a surviving node: the cascade would take its embeddings and other steps' edges.
+  **Refuse a snapshot that yields nothing** before calling it: replacing with nothing
+  deletes everything the step owns, and an empty snapshot is always a failed fetch or a
+  broken file, never upstream intent.
 - **Pin what you fetched.** A snapshot the graph depends on but nobody can identify later
   makes every number built on it unreproducible.
 

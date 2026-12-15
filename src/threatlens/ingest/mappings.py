@@ -233,6 +233,12 @@ def ingest_mappings(
     from threatlens.graph.store import get_node, record_ingest_run, replace_snapshot
 
     edges, skipped_rows = parse_mappings_csv(mappings_path)
+    # Parsing already refuses rows that yield nothing. A file with no rows at all would
+    # otherwise reach the rewrite below and remove every ENABLES edge.
+    if not edges:
+        raise ValueError(
+            f"{mappings_path.name} has no mappings; refusing to remove every ENABLES edge"
+        )
 
     if skipped_rows:
         log.info("skipped %d CSV rows with no CVE ID", skipped_rows)
