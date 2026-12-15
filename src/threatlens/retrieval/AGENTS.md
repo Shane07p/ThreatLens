@@ -19,9 +19,8 @@ Everything here is what the ablation table measures, so it is hand-written on pu
   scores are not comparable, and normalising them to look comparable hides bugs.
 - **Build indexes once.** Rebuilding BM25 or reloading model weights per query is the obvious
   performance trap.
-- **Retrieval reads, it does not write.** `embed.py` currently writes `node_chunks` from
-  this directory, which breaks that rule. It belongs in `ingest/`; until it moves, do not
-  add a second writer here.
+- **Retrieval reads, it does not write.** `node_chunks` is written by `ingest/embed.py`, which
+  uses the encoder defined here. `TestRetrievalNeverWrites` enforces it.
 
 ## Testing
 
