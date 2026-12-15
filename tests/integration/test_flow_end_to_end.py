@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import text
 
-from threatlens.eval.metrics import mrr, path_correct, recall_at_k
+from threatlens.eval.metrics import Step, path_correct, recall_at_k, reciprocal_rank
 from threatlens.graph.store import (
     edge_counts,
     get_engine,
@@ -116,11 +116,13 @@ def test_cve_to_technique_path_resolves_end_to_end(conn):
     upsert_edges(conn, resolvable)
 
     start = resolvable[0].src
-    technique = neighbors(conn, start, ["ENABLES"])[0][1]
-    tactic = neighbors(conn, technique.id, ["BELONGS_TO"])[0][1]
+    enables, technique = neighbors(conn, start, ["ENABLES"])[0]
+    belongs_to, tactic = neighbors(conn, technique.id, ["BELONGS_TO"])[0]
+    stored = [enables, belongs_to]
+    steps = [Step("ENABLES"), Step("BELONGS_TO")]
 
-    path = [start, technique.id, tactic.id]
-    assert path_correct(path, ["cve", "technique", "tactic"]) is True
+    assert path_correct([start, technique.id, tactic.id], steps, stored) is True
+    assert path_correct([start, "technique:T9999", tactic.id], steps, stored) is False
 
 
 def _cve_ids(conn) -> set[str]:
@@ -225,4 +227,4 @@ def test_metrics_score_a_real_traversal(conn):
     gold = {"tactic:TA0001"}
 
     assert recall_at_k(predicted, gold, 1) == 1.0
-    assert mrr(predicted, gold) == 1.0
+    assert reciprocal_rank(predicted, gold) == 1.0

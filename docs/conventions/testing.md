@@ -443,8 +443,8 @@ pytestmark = [
 - **Refusal path:** a `stop_reason == "refusal"` response is handled without an exception.
 - **Groundedness is 1.0** structurally on a sample of 5 real questions.
 - **Ablation smoke:** each config in `eval/configs.py` runs end to end on 10 holdout CVEs
-  and produces a metrics dict with no `None`s. This catches "config D crashes" before an
-  overnight full run.
+  and produces a metrics dict with no `None`s, except the citation metrics of a config that
+  generates no text. This catches "config D crashes" before an overnight full run.
 
 ## Holdout protection
 

@@ -42,7 +42,7 @@ def test_make_id_is_stable_across_calls():
 
 
 def test_id_splits_back_into_kind_and_external_id():
-    """path_correct() in eval/metrics parses ids this way — the split must round-trip."""
+    """path_shape_valid() in eval/metrics parses ids this way — the split must round-trip."""
     node_id = Node.make_id("cve", "CVE-2021-44228")
     kind, external_id = node_id.split(":", 1)
     assert kind == "cve"

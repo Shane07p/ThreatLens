@@ -70,8 +70,9 @@ reranking are planned.
 `node_chunks`, though retrieval is meant to be read-only. It belongs in `ingest/`.
 
 ### `eval/`
-`metrics.py`: `recall_at_k`, `mrr`, `path_correct`, `citation_coverage` — pure functions over
-`(predicted, gold)`. The harness, the config matrix, and the frozen holdout are planned.
+`metrics.py`: `hit_at_k`, `recall_at_k`, `reciprocal_rank`, `path_shape_valid`, `path_correct`,
+`claim_coverage`, `citation_validity` — pure functions that score one query or answer. The
+harness, the config matrix, and the frozen holdout are planned.
 
 ## Cross-cutting concerns
 

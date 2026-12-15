@@ -41,9 +41,9 @@ The evaluation measures two different things, and they are never mixed in one ta
 **Table 1 — link prediction.** Given a held-out CVE's description, rank the ATT&CK
 techniques it enables. Under `--eval-mode` the CVE's `ENABLES` edges are gone, so no
 configuration can read the answer off the graph; graph configurations may only use the
-graph to expand and re-rank candidates the text retrieval proposed. Scored with `recall@k`
-and `mrr` against the holdout labels. Together with Table 2's multi-hop questions, this
-table carries the headline result (D24).
+graph to expand and re-rank candidates the text retrieval proposed. Scored with `hit@k`,
+`recall@k` and `mrr` against the holdout labels. Together with Table 2's multi-hop
+questions, this table carries the headline result (D24).
 
 **Table 2 — answering over known links.** Given a question about a CVE whose links are in
 the graph, return the chain (technique → tactic → mitigation, and the actors that use the
@@ -69,12 +69,28 @@ is compared with the best text-only system, not only the weakest.
 
 | Metric | Definition | Where |
 |---|---|---|
-| `recall@k` | fraction of holdout CVEs whose correct technique appears in top-k retrieved (k = 1, 3, 5) | `eval/metrics.py` |
-| `mrr` | mean reciprocal rank of the first correct technique | `eval/metrics.py` |
-| `path_correct` | did the returned path traverse the true CVE→technique→tactic chain | `eval/metrics.py` |
-| `groundedness` | fraction of generated claims with a resolvable citation. Target: 1.0 | `eval/metrics.py` |
+| `hit@k` | fraction of queries with at least one correct technique in the top k (k = 1, 3, 5) | `hit_at_k`, averaged |
+| `recall@k` | fraction of a query's correct techniques found in the top k, averaged over queries | `recall_at_k`, averaged |
+| `mrr` | 1 / rank of the first correct technique, averaged over queries | `reciprocal_rank`, averaged |
+| `path_correct` | every hop of the returned path is a stored edge of the expected kind and direction | `path_correct` |
+| `claim_coverage` | fraction of generated claims that carry a citation. Target: 1.0 | `claim_coverage` |
+| `citation_validity` | fraction of citation markers that resolve to the evidence shown. Target: 1.0 | `citation_validity` |
 | `latency_p50/p95` | wall clock, seconds, per query | harness |
 | `tokens_in/out` | per query, from `response.usage` | harness |
+
+The functions are in `eval/metrics.py` and score one query or answer; the harness averages
+them. Rules that apply to all of them:
+
+- **`hit@k` and `recall@k` are different numbers.** Finding one of three correct techniques
+  is a hit of 1.0 and a recall of 1/3. The headline "retrieved the correct technique X% of
+  the time" is `hit@k`.
+- **Rankings are deduplicated first.** Several chunks of one technique take one place.
+- **Matching is exact.** `T1059.001` is not `T1059`.
+- **An empty ranking is a miss** and stays in the average.
+- **Nothing to score is N/A, not 1.0.** An answer with no claims, or no citation markers,
+  returns `None`.
+- **A plausible path is not a correct one.** `path_shape_valid` checks only the kinds in the
+  ids, so an invented path can pass it. It is a formatting check and is never reported.
 
 Retrieval metrics are **deterministic** — no LLM in the loop. Only groundedness and answer
 quality need a model, which is why they run under a separate `-m eval` marker.
@@ -85,13 +101,13 @@ Configs are defined once in `eval/configs.py` and share the same pipeline entry 
 every row differs by exactly one component. The table below is laid out for Table 1; Table
 2 uses the same rows with its own metrics:
 
-| # | Configuration | recall@1 | recall@5 | MRR | path_correct | groundedness | p50 latency |
-|---|---|---|---|---|---|---|---|
-| A | Vector search only (naive RAG baseline) | | | — | — | | |
-| B | + BM25 hybrid (RRF) | | | | — | | |
-| C | + graph traversal (GraphRAG) | | | | | | |
-| D | + cross-encoder reranking | | | | | | |
-| E | + agentic re-query (full system) | | | | | | |
+| # | Configuration | hit@1 | hit@5 | recall@5 | MRR | path_correct | groundedness | p50 latency |
+|---|---|---|---|---|---|---|---|---|
+| A | Vector search only (naive RAG baseline) | | | | — | — | | |
+| B | + BM25 hybrid (RRF) | | | | | — | | |
+| C | + graph traversal (GraphRAG) | | | | | | | |
+| D | + cross-encoder reranking | | | | | | | |
+| E | + agentic re-query (full system) | | | | | | | |
 
 Fill with real measured numbers. An empty cell is honest; a guessed cell is fraud.
 
@@ -121,12 +137,14 @@ put in a README.
 
 Two layers, cheap first:
 
-1. **Structural (free, deterministic):** every citation marker in the answer resolves to a
-   node id in the evidence set. Runs in the fast test suite.
+1. **Structural (free, deterministic):** every claim carries a citation (`claim_coverage`)
+   and every citation marker resolves to a node id in the evidence set
+   (`citation_validity`). Runs in the fast test suite.
 2. **Semantic (LLM, `-m eval`):** does the cited node actually support the claim? A judge
    prompt over a sample of ~50 answers. Optionally RAGAS faithfulness for a second opinion.
 
-Layer 1 must be 1.0 always. Layer 2 is reported as a percentage with the sample size.
+Both layer 1 numbers must be 1.0 always. Layer 2 is reported as a percentage with the
+sample size.
 
 ## Honest reporting
 
