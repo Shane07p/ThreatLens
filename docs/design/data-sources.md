@@ -39,7 +39,9 @@ The URL names a commit, not `master`: on a clean clone a branch URL downloads wh
 published since. A versioned file name is not enough either — the repository published two
 different `enterprise-attack-19.2.json` files, and only this commit's matches the pin. `fetch`
 also refuses a download whose sha256 differs from `data/manifest.json` unless `--force` is
-given, so moving to a new release is always a deliberate step.
+given, so moving to a new release is always a deliberate step. An existing snapshot is never
+replaced without `--force` either: when upstream has changed, `fetch` says a newer snapshot
+exists and stops; when it has not, it reports the snapshot unchanged.
 
 `mitre/cti` (the older STIX 2.0 repo) is only useful for browsing individual object files.
 Do not ingest from it.

@@ -308,11 +308,13 @@ def fetch_url(
     metadata is available. Verifies Content-Length header if supplied by the server.
     Retries up to 3 times on transient network errors or 5xx HTTP server responses.
 
-    When the manifest pins a sha256 for dest, a download with different bytes is refused
-    before it replaces anything, unless force is True: --force is the one deliberate way
-    to move a snapshot to new upstream bytes.
+    --force is the one deliberate way to move a snapshot to new upstream bytes. Without it,
+    an existing dest is never replaced: a conditional request that comes back changed
+    raises, and when the manifest pins a sha256 for dest, a fresh download with different
+    bytes is refused before it is published.
 
-    Raises FileExistsError if the destination file exists and force is False.
+    Raises FileExistsError if the destination file exists and force is False, either with no
+    cached validators to ask upstream with, or because upstream has a newer snapshot.
     Raises ValueError if downloaded size differs from Content-Length header, or if the
     downloaded sha256 differs from the manifest's pin and force is False.
     Raises httpx.HTTPStatusError if HTTP request fails with a non-2xx/304 status code.
@@ -326,8 +328,9 @@ def fetch_url(
             manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
             cached_entry = manifest_data.get(dest.name, {})
     pinned_sha256 = None if force else cached_entry.get("sha256")
+    keep_existing = dest.exists() and not force
 
-    if dest.exists() and not force:
+    if keep_existing:
         if "etag" in cached_entry:
             headers["If-None-Match"] = cached_entry["etag"]
         if "last_modified" in cached_entry:
@@ -374,6 +377,27 @@ def fetch_url(
                 expected_bytes = None
             etag = response.headers.get("etag")
             last_modified = response.headers.get("last-modified")
+
+            if keep_existing:
+                # Only --force may replace an existing snapshot, so the body is hashed and
+                # never written. A server may ignore the validators and resend the same
+                # bytes; that is the 304 case, not a newer snapshot.
+                upstream = hashlib.sha256()
+                for chunk in response.iter_bytes():
+                    upstream.update(chunk)
+                existing_sha256 = sha256_file(dest)
+                if upstream.hexdigest() != existing_sha256:
+                    raise FileExistsError(
+                        f"{dest} exists and a newer snapshot exists upstream; "
+                        "pass --force to replace it"
+                    )
+                logger.info("Snapshot unchanged (same bytes as %s)", dest)
+                return {
+                    "url": url,
+                    "sha256": existing_sha256,
+                    "bytes": dest.stat().st_size,
+                    "not_modified": True,
+                }
 
             downloaded_bytes = 0
             digest = hashlib.sha256()
