@@ -562,6 +562,80 @@ def test_show_command_existing_node_json(mock_get_engine, mock_neighbors, mock_g
     assert parsed["id"] == "technique:T1190"
 
 
+def _show_with_a_chain(mock_get_engine, mock_neighbors, mock_get_node, *args: str):
+    """`show` on a technique with one published edge and one inferred CHAINS_TO edge."""
+    mock_get_node.return_value = Node(
+        id="technique:T1190",
+        kind="technique",
+        external_id="T1190",
+        name="Exploit Public-Facing Application",
+        source_url="https://attack.mitre.org/techniques/T1190",
+    )
+    tactic = Node(
+        id="tactic:TA0001",
+        kind="tactic",
+        external_id="TA0001",
+        name="Initial Access",
+        source_url="u",
+    )
+    execution = Node(
+        id="technique:T1059",
+        kind="technique",
+        external_id="T1059",
+        name="Command and Scripting Interpreter",
+        source_url="u",
+    )
+    mock_neighbors.return_value = [
+        (Edge(src="technique:T1190", dst="tactic:TA0001", kind="BELONGS_TO", source="m"), tactic),
+        (
+            Edge(
+                src="technique:T1190",
+                dst="technique:T1059",
+                kind="CHAINS_TO",
+                source="derived: actor co-occurrence",
+                weight=0.4,
+                attrs={"shared_actors": 4},
+            ),
+            execution,
+        ),
+    ]
+    mock_engine = MagicMock()
+    mock_engine.connect.return_value.__enter__.return_value = MagicMock()
+    mock_get_engine.return_value = mock_engine
+    return runner.invoke(app, ["show", "T1190", *args])
+
+
+@patch("threatlens.graph.store.get_node")
+@patch("threatlens.graph.store.neighbors")
+@patch("threatlens.graph.store.get_engine")
+def test_show_marks_a_chains_to_edge_as_inferred(mock_get_engine, mock_neighbors, mock_get_node):
+    """CHAINS_TO is inferred from shared actors, not observed. Listed among MITRE's own
+    relationships with no marker, it read as published fact."""
+    result = _show_with_a_chain(mock_get_engine, mock_neighbors, mock_get_node)
+
+    assert result.exit_code == 0, result.output
+    chain_line = next(line for line in result.output.splitlines() if "CHAINS_TO" in line)
+    tactic_line = next(line for line in result.output.splitlines() if "BELONGS_TO" in line)
+    assert "inferred: 4" in chain_line
+    assert "inferred" not in tactic_line
+    assert "shared actors" in result.output
+    assert "co-occurrence" in result.output
+
+
+@patch("threatlens.graph.store.get_node")
+@patch("threatlens.graph.store.neighbors")
+@patch("threatlens.graph.store.get_engine")
+def test_show_json_flags_inferred_edges(mock_get_engine, mock_neighbors, mock_get_node):
+    result = _show_with_a_chain(mock_get_engine, mock_neighbors, mock_get_node, "--json")
+
+    assert result.exit_code == 0, result.output
+    edges = {e["kind"]: e for e in json.loads(result.stdout)["edges"]}
+    assert edges["BELONGS_TO"]["derived"] is False
+    assert edges["CHAINS_TO"]["derived"] is True
+    assert edges["CHAINS_TO"]["shared_actors"] == 4
+    assert "co-occurrence" in edges["CHAINS_TO"]["basis"]
+
+
 @patch("threatlens.graph.store.get_node")
 @patch("threatlens.graph.store.get_engine")
 def test_show_command_missing_node(mock_get_engine, mock_get_node):
