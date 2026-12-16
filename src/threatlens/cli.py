@@ -10,6 +10,7 @@ import logging
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import typer
 from rich.console import Console
@@ -25,6 +26,9 @@ from rich.progress import (
 from rich.table import Table
 
 from threatlens.config import get_settings
+
+if TYPE_CHECKING:
+    from threatlens.models import Edge
 
 logger = logging.getLogger(__name__)
 console = Console()
@@ -734,6 +738,20 @@ def stats(
     console.print(table)
 
 
+# Edge kinds the graph infers instead of reading them from a published source, with what each
+# is inferred from. Every command that shows one of these has to say so.
+_INFERRED_FROM = {"CHAINS_TO": "actor co-occurrence"}
+
+
+def _relationship_label(edge: Edge) -> str:
+    """The edge kind, marked as inferred when it is, with the evidence behind it."""
+    if edge.kind not in _INFERRED_FROM:
+        return edge.kind
+    shared = edge.attrs.get("shared_actors")
+    evidence = f"{shared} shared actors" if shared is not None else _INFERRED_FROM[edge.kind]
+    return f"{edge.kind} [dim](inferred: {evidence})[/dim]"
+
+
 @app.command("show")
 def show(
     node_id: str = typer.Argument(
@@ -780,10 +798,18 @@ def show(
         raise typer.Exit(code=1) from exc
 
     if json_output:
-        edge_list = [
-            {"kind": edge.kind, "target_id": target.id, "target_name": target.name}
-            for edge, target in rows
-        ]
+        edge_list = []
+        for edge, target in rows:
+            entry: dict[str, object] = {
+                "kind": edge.kind,
+                "target_id": target.id,
+                "target_name": target.name,
+            }
+            entry["derived"] = edge.kind in _INFERRED_FROM
+            if entry["derived"]:
+                entry["basis"] = _INFERRED_FROM[edge.kind]
+                entry["shared_actors"] = edge.attrs.get("shared_actors")
+            edge_list.append(entry)
         out = {
             "id": node.id,
             "kind": node.kind,
@@ -810,7 +836,13 @@ def show(
         table.add_column("Target Name")
 
         for edge, target in rows:
-            table.add_row(edge.kind, target.id, target.name)
+            table.add_row(_relationship_label(edge), target.id, target.name)
+        if any(edge.kind in _INFERRED_FROM for edge, _ in rows):
+            table.caption = (
+                "Inferred edges are not published by MITRE. CHAINS_TO comes from actor "
+                "co-occurrence: the same threat groups use both techniques, in kill-chain "
+                "order. It is not an observed attack sequence."
+            )
 
         console.print(table)
 
@@ -922,12 +954,13 @@ def embed_cmd(
 ) -> None:
     """Chunk node descriptions, embed with bge-small-en-v1.5, write to node_chunks.
 
-    Reads every node with a description, splits into ~300-word chunks, encodes with
-    the sentence-transformer model, and writes the vectors into the node_chunks table.
-    Idempotent — re-running replaces existing chunks.
+    Reads every node with a description, splits it into chunks the model can read whole,
+    encodes them with the sentence-transformer model, and replaces the node_chunks table.
+    Idempotent — re-running the same graph gives the same chunks.
     """
     from threatlens.graph.store import count_node_chunks, get_engine
-    from threatlens.retrieval.embed import embed_nodes, load_encoder
+    from threatlens.ingest.embed import embed_nodes
+    from threatlens.retrieval.embed import load_encoder
 
     console.print("[dim]Loading encoder model (first run downloads ~130 MB)...[/dim]")
     try:

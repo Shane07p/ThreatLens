@@ -1,28 +1,13 @@
-"""Unit tests for load_kev_ids and the CVE parsing + KEV stamping pipeline.
+"""Reading the CISA KEV catalog.
 
-These tests verify the pure functions — no database required. The integration
-of ingest_cves() with Postgres is covered in tests/integration/.
+How `ingest_cves` applies it to the CVE nodes is in test_ingest_steps.py.
 """
 
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
-import pytest
-
-from threatlens.ingest.nvd import load_kev_ids, parse_cve_record
-
-FIXTURE = Path(__file__).parent.parent / "fixtures" / "nvd-sample.json"
-
-
-@pytest.fixture(scope="module")
-def fixture_vulnerabilities():
-    raw = json.loads(FIXTURE.read_text(encoding="utf-8"))
-    return raw["vulnerabilities"]
-
-
-# --- load_kev_ids ----------------------------------------------------------------
+from threatlens.ingest.nvd import load_kev_ids
 
 
 def test_load_kev_ids_reads_cisa_format(tmp_path):
@@ -68,45 +53,8 @@ def test_load_kev_ids_handles_empty_catalog(tmp_path):
     assert load_kev_ids(kev_path) == set()
 
 
-# --- KEV stamping on parsed nodes -------------------------------------------------
+def test_load_kev_ids_reads_a_catalog_without_a_list_as_empty(tmp_path):
+    kev_path = tmp_path / "kev.json"
+    kev_path.write_text(json.dumps({"title": "KEV"}), encoding="utf-8")
 
-
-def test_kev_stamp_applied_to_matching_cve(fixture_vulnerabilities):
-    """A CVE in the KEV set gets attrs['kev'] = True."""
-    node = parse_cve_record(fixture_vulnerabilities[0])
-    assert node is not None
-
-    kev_ids = {"CVE-2021-44228"}
-    if node.external_id in kev_ids:
-        node.attrs["kev"] = True
-
-    assert node.attrs["kev"] is True
-
-
-def test_kev_stamp_not_applied_to_non_kev_cve(fixture_vulnerabilities):
-    """A CVE not in the KEV set does not get a 'kev' key."""
-    node = parse_cve_record(fixture_vulnerabilities[1])
-    assert node is not None
-    assert "kev" not in node.attrs
-
-
-def test_full_snapshot_parsing_with_kev(fixture_vulnerabilities):
-    """Parse all fixture records and stamp KEV on the matching one."""
-    kev_ids = {"CVE-2021-44228"}
-    nodes = []
-    kev_count = 0
-
-    for entry in fixture_vulnerabilities:
-        node = parse_cve_record(entry)
-        if node is None:
-            continue
-        if node.external_id in kev_ids:
-            node.attrs["kev"] = True
-            kev_count += 1
-        nodes.append(node)
-
-    assert len(nodes) == 3
-    assert kev_count == 1
-    assert nodes[0].attrs["kev"] is True
-    assert "kev" not in nodes[1].attrs
-    assert "kev" not in nodes[2].attrs
+    assert load_kev_ids(kev_path) == set()
