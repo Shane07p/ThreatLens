@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Generator
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -552,41 +552,33 @@ def _get_kev_catalog(client: httpx.Client, kev_url: str) -> dict:
     return resp.json()
 
 
-def _write_kev_catalog(
-    kev_data: dict | None,
-    dest: Path,
-    kev_url: str,
-    manifest_path: Path | None,
+def _publish_nvd_snapshot(
+    snapshot: dict, dest: Path, kev_data: dict | None, kev_dest: Path
 ) -> None:
-    """Persist the KEV catalog next to the NVD snapshot and pin it in the manifest.
+    """Write the NVD snapshot and the KEV catalog it was pulled with, as a pair.
 
-    Overwrites unconditionally, unlike the other fetchers. The catalog is a derived
-    copy of what this run actually used, not a snapshot a user chose to keep, so
-    refusing to overwrite it would leave the NVD pull and the KEV flags describing
-    two different days.
+    Both are staged in full before either replaces anything, so a failure while writing
+    leaves both files as they were. The catalog is replaced first: if the snapshot then
+    failed to land, an older snapshot would be flagged against a newer catalog, which is
+    the lesser mismatch.
 
-    A missing or malformed catalog is not fatal: the CVE pull still succeeds, and
-    ingestion reports that nothing was KEV-flagged rather than inventing flags.
+    The catalog overwrites unconditionally, unlike the other fetchers. It is a derived copy
+    of what this run used, not a snapshot a user chose to keep, so refusing to overwrite it
+    would leave the NVD pull and the KEV flags describing two different days.
+
+    A missing catalog is not fatal: the CVE pull still succeeds, and ingestion reports that
+    nothing was KEV-flagged rather than inventing flags.
     """
     if not kev_data:
-        logger.warning("no KEV catalog to write to %s; CVEs will not be KEV-flagged", dest)
-        return
+        logger.warning("no KEV catalog to write to %s; CVEs will not be KEV-flagged", kev_dest)
 
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    with _atomic_write_path(dest) as tmp_p:
-        tmp_p.write_text(json.dumps(kev_data, indent=2) + "\n", encoding="utf-8")
-
-    if manifest_path:
-        update_manifest(
-            manifest_path,
-            dest.name,
-            {
-                "url": kev_url,
-                "sha256": sha256_file(dest),
-                "bytes": dest.stat().st_size,
-                "cve_count": len(kev_data.get("vulnerabilities", [])),
-            },
-        )
+    # Contexts close in reverse order, so the catalog (entered last) is replaced first.
+    with ExitStack() as staged:
+        nvd_tmp = staged.enter_context(_atomic_write_path(dest))
+        nvd_tmp.write_text(json.dumps(snapshot, indent=2) + "\n", encoding="utf-8")
+        if kev_data:
+            kev_tmp = staged.enter_context(_atomic_write_path(kev_dest))
+            kev_tmp.write_text(json.dumps(kev_data, indent=2) + "\n", encoding="utf-8")
 
 
 def fetch_scoped_nvd(
@@ -637,11 +629,11 @@ def fetch_scoped_nvd(
 
     try:
         # Resolved here rather than inside collect_scoped_cve_ids so the catalog can be
-        # written to disk on the way past. Passing it down means the collector skips its
-        # own fetch, so this costs no extra request.
+        # written beside the snapshot later. Passing it down means the collector skips its
+        # own fetch, so this costs no extra request. Nothing is written until every CVE is
+        # in: a failure part-way must not leave a new catalog beside the old snapshot.
         if kev_data is None:
             kev_data = _get_kev_catalog(client, kev_url)
-        _write_kev_catalog(kev_data, dest.parent / KEV_FILENAME, kev_url, manifest_path)
 
         cve_ids, _invalid_ids = collect_scoped_cve_ids(
             mappings_path=mappings_path,
@@ -707,8 +699,8 @@ def fetch_scoped_nvd(
             "vulnerabilities": fetched_vulnerabilities,
         }
 
-        with _atomic_write_path(dest) as tmp_p:
-            tmp_p.write_text(json.dumps(snapshot_content, indent=2) + "\n", encoding="utf-8")
+        kev_dest = dest.parent / KEV_FILENAME
+        _publish_nvd_snapshot(snapshot_content, dest, kev_data, kev_dest)
 
         res_entry = {
             "url": NVD_ENDPOINT,
@@ -719,7 +711,20 @@ def fetch_scoped_nvd(
             "missing_cve_count": len(missing_cve_ids),
         }
 
+        # Pinned only once both files are in place, so the manifest never describes bytes
+        # that a failed fetch did not write.
         if manifest_path:
+            if kev_data:
+                update_manifest(
+                    manifest_path,
+                    KEV_FILENAME,
+                    {
+                        "url": kev_url,
+                        "sha256": sha256_file(kev_dest),
+                        "bytes": kev_dest.stat().st_size,
+                        "cve_count": len(kev_data.get("vulnerabilities", [])),
+                    },
+                )
             update_manifest(manifest_path, dest.name, res_entry)
 
         return res_entry

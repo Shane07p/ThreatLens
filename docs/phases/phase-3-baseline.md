@@ -51,9 +51,10 @@ deliverable** — not the code.
 ## What "correct" means for row A
 
 The query is the CVE description (not the CVE id — matching an id string is not retrieval).
-A hit is: the gold technique appears in the top-k *technique* nodes returned. Non-technique
-nodes are not filtered out of the ranking; filtering them would quietly make the baseline
-stronger than naive RAG actually is.
+A hit is: the gold technique appears in the top k nodes returned, whatever their kind.
+Non-technique nodes keep their places in the ranking, and are not skipped when it is scored
+either; filtering them would quietly make the baseline stronger than naive RAG actually is.
+That filter is row A′, reported beside this one.
 
 ## Expected outcome
 

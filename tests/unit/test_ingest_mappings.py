@@ -24,7 +24,7 @@ def test_fully_resolvable_edges():
     existing = {"cve:CVE-1", "cve:CVE-2", "technique:T1059", "technique:T1190"}
 
     resolvable, dropped_tech, dropped_src = partition_edges(edges, existing)
-    assert len(resolvable) == 2
+    assert resolvable == edges
     assert dropped_tech == []
     assert dropped_src == []
 
