@@ -18,7 +18,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from threatlens.ingest.fetch import KEV_FILENAME, fetch_scoped_nvd
+from threatlens.ingest.fetch import KEV_FILENAME, TokenBucket, fetch_scoped_nvd
 from threatlens.ingest.nvd import load_kev_ids
 
 MAPPINGS_CSV = "CVE ID,Technique ID,Mapping Type\nCVE-2021-44228,T1190,primary\n"
@@ -121,3 +121,48 @@ def test_ingest_finds_the_catalog_without_being_told_where_it_is(raw_dir: Path, 
     out = CliRunner().invoke(app, ["ingest", "cves"]).stdout
     assert "No KEV catalog found" not in out, out
     assert "Loaded 2 KEV CVE IDs" in out, out
+
+
+def test_a_cve_download_that_fails_part_way_changes_nothing_on_disk(raw_dir: Path):
+    """The catalog used to be written before the CVE download started. A download that then
+    failed left the new catalog beside the old snapshot, and `ingest cves` flagged CVEs
+    against a catalog they were not pulled with. Both files and the manifest must stay as
+    the last successful fetch left them, with no temporary files behind."""
+    fast = TokenBucket(rate=10_000, per_seconds=1.0)
+    dest, manifest = raw_dir / "nvd-scoped.json", raw_dir.parent / "manifest.json"
+    fetch_scoped_nvd(
+        dest=dest,
+        mappings_path=raw_dir / "Att&ckToCveMappings.csv",
+        manifest_path=manifest,
+        client=_stub_client(),
+        rate_limiter=fast,
+        kev_data=KEV_CATALOG,
+    )
+    files = [dest, raw_dir / KEV_FILENAME, manifest]
+    before = [path.read_bytes() for path in files]
+    listing = sorted(path.name for path in raw_dir.iterdir())
+
+    answered = 0
+
+    def first_cve_then_a_permanent_error(_request: httpx.Request) -> httpx.Response:
+        nonlocal answered
+        answered += 1
+        return httpx.Response(200, json=NVD_PAGE) if answered == 1 else httpx.Response(400)
+
+    newer_catalog = {
+        "vulnerabilities": [*KEV_CATALOG["vulnerabilities"], {"cveID": "CVE-2023-4966"}]
+    }
+    with pytest.raises(httpx.HTTPStatusError):
+        fetch_scoped_nvd(
+            dest=dest,
+            mappings_path=raw_dir / "Att&ckToCveMappings.csv",
+            force=True,
+            manifest_path=manifest,
+            client=httpx.Client(transport=httpx.MockTransport(first_cve_then_a_permanent_error)),
+            rate_limiter=fast,
+            kev_data=newer_catalog,
+        )
+
+    assert answered == 2
+    assert [path.read_bytes() for path in files] == before
+    assert sorted(path.name for path in raw_dir.iterdir()) == listing
