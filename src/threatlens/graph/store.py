@@ -87,13 +87,21 @@ def ping(engine: Engine) -> bool:
         return False
 
 
+# A server that never answers must not hang the CLI. A DSN can set its own limit with
+# `?connect_timeout=`.
+CONNECT_TIMEOUT_SECONDS = 5
+
+
 def get_engine(url: str | None = None) -> Engine:
     """Build an Engine. Tests pass a URL explicitly; production reads config."""
     if url is None:
         from threatlens.config import get_settings
 
         url = get_settings().database_url
-    return create_engine(normalize_dsn(url), future=True)
+    dsn = make_url(normalize_dsn(url))
+    if "connect_timeout" not in dsn.query:
+        dsn = dsn.update_query_dict({"connect_timeout": str(CONNECT_TIMEOUT_SECONDS)})
+    return create_engine(dsn, future=True)
 
 
 def _split_statements(sql: str) -> list[str]:

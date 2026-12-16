@@ -73,7 +73,8 @@ graph retrieval, and reranking are planned.
 
 ### `eval/`
 `metrics.py`: `hit_at_k`, `recall_at_k`, `reciprocal_rank`, `path_shape_valid`, `path_correct`,
-`claim_coverage`, `citation_validity` — pure functions that score one query or answer. The
+`claim_coverage`, `citation_validity` — pure functions that score one query or answer.
+`wilson_interval` and `bootstrap_interval` give the 95% interval over all queries. The
 harness, the config matrix, and the frozen holdout are planned.
 
 ## Cross-cutting concerns

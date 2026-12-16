@@ -209,9 +209,7 @@ def load_kev_ids(kev_path: Path) -> set[str]:
     if not kev_path.exists():
         return set()
     raw = json.loads(kev_path.read_text(encoding="utf-8"))
-    return {
-        v.get("cveID", "").strip().upper() for v in raw.get("vulnerabilities", []) if v.get("cveID")
-    }
+    return {v["cveID"].strip().upper() for v in raw.get("vulnerabilities", []) if v.get("cveID")}
 
 
 # ---------------------------------------------------------------------------
