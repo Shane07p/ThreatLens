@@ -567,3 +567,23 @@ score zero on those by construction, and the graph would win against nothing.
   and A′ the same row, so scoring never filters.
 - A′ is told which kind of answer is wanted. That is fair, because every later row is too.
 - If A′ comes close to the graph rows, that is the finding, and it is reported.
+
+---
+
+### D28 — BM25 gives common words no weight, and rankings are fused whole
+
+**Library default:** `rank-bm25` gives a word found in more than half of the texts a quarter of
+the average weight (`epsilon = 0.25`).
+
+**We do:** set `epsilon = 0`, so such a word counts for nothing (#47). Reciprocal rank fusion
+takes the complete dense and lexical rankings, and the result is cut to `limit` at the end.
+
+**Why:** the default puts a step in the wrong place. On the ATT&CK chunks the average weight is
+6.25, so "the" would get 1.56, while "adversaries", found in just under half of them, gets 0.33.
+With zero, weights only fall as a word gets more common, and no stopword list has to be chosen.
+Cutting each ranking before fusing adds a setting that changes results: a node's fused score
+would depend on how long a ranking was asked for, and so would hit@5.
+
+**Consequences:**
+- `k1` and `b` stay at the library's defaults. If they are tuned, that happens on dev queries.
+- Fusing whole rankings costs about 2 ms here, so there is no reason to cut them.

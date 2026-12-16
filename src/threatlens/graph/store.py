@@ -384,15 +384,15 @@ _NEAREST_NODES = text("""
 def nearest_nodes(
     conn: Connection,
     embedding: list[float],
-    limit: int,
+    limit: int | None,
     exclude: Collection[str] = (),
     kind: str | None = None,
 ) -> list[tuple[str, float]]:
-    """The `limit` nodes whose text is closest to `embedding`, as (node id, similarity).
+    """The nodes whose text is closest to `embedding`, as (node id, similarity).
 
     Best first. A node scores as its single best chunk. Every kind of node is included
     unless `kind` names one. Other kinds and ids in `exclude` are left out before the limit
-    applies, so they do not shorten the list.
+    applies, so they do not shorten the list. A `limit` of None returns every node.
     """
     rows = conn.execute(
         _NEAREST_NODES,
@@ -404,6 +404,19 @@ def nearest_nodes(
         },
     )
     return [(r.node_id, r.score) for r in rows]
+
+
+_ALL_CHUNKS = text("""
+    SELECT node_id, nodes.kind, node_chunks.text
+    FROM node_chunks
+    JOIN nodes ON nodes.id = node_chunks.node_id
+    ORDER BY node_id COLLATE "C", chunk_ix
+""")
+
+
+def all_chunks(conn: Connection) -> list[tuple[str, str, str]]:
+    """The text of every chunk, as (node id, node kind, text)."""
+    return [(r.node_id, r.kind, r.text) for r in conn.execute(_ALL_CHUNKS)]
 
 
 # ── derived edges ────────────────────────────────────────────────────────────

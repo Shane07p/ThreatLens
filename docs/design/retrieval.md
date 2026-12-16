@@ -5,7 +5,7 @@ Six stages. Stage 2 is the differentiator — it is the thing naive vector RAG c
 ## The interface
 
 Configs A–D all go through one function in `retrieval/pipeline.py`, and only `config` changes
-between rows. Today it runs configs A and A′. Each later component adds its own switch to
+between rows. Today it runs configs A, A′ and B. Each later component adds its own switch to
 `RetrievalConfig`, and anything it has to load to `Resources`.
 
 ```python
@@ -79,8 +79,10 @@ For nodes in the subgraph, retrieve supporting text.
 - **Dense:** `bge-small-en-v1.5`, cosine over `node_chunks`, restricted to subgraph node ids.
   Node score = max over its chunks.
 - **Lexical:** `rank-bm25` over the same restricted set. The index is built once at startup
-  from the node/chunk corpus and cached — rebuilding per query is the obvious performance
-  trap.
+  from `node_chunks` and passed in — rebuilding per query is the obvious performance trap.
+  Node score = max over its chunks, as for dense. A node that shares no word is not ranked.
+  Tokens are lower-cased words with ids such as `T1059.001` kept whole, with no stemming and no
+  stopword list. `k1 = 1.5`, `b = 0.75`, `epsilon = 0` (D28).
 
 Both are scoped to the subgraph. That scoping is *why* graph retrieval helps: it removes
 lexically-similar-but-structurally-irrelevant nodes from contention before ranking.
@@ -94,7 +96,8 @@ RRF(d) = Σ_r  1 / (k + rank_r(d))       k = 60
 ```
 
 RRF over ranks, not scores — dense cosine and BM25 scores are not comparable and
-normalizing them is a source of silent bugs.
+normalizing them is a source of silent bugs. Both rankings are fused whole and cut to `limit`
+afterwards, so asking for a shorter ranking never changes its order.
 
 Then **cross-encoder rerank** the top ~50 fused candidates with `bge-reranker-base`, keep
 top-N (default 12) as the evidence set. The reranker is the slowest CPU component; cap the
