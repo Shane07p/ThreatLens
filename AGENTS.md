@@ -31,13 +31,15 @@ docker compose up -d db                   # Postgres 16 + pgvector, plus a test 
 uv run threatlens --help                  # the CLI
 
 uv run pytest -m "not db and not eval"    # unit tests: no database, no network, seconds
-uv run pytest -m "not eval"               # what CI runs; needs THREATLENS_TEST_DSN set
+uv run pytest -m "not eval"               # what CI runs; needs THREATLENS_TEST_DSN
 uv run ruff check . && uv run ruff format . && uv run mypy
 uv run pre-commit run --all-files         # every local check in one go
 ```
 
-Integration tests read `THREATLENS_TEST_DSN` from `.env` (see `.env.example`). `-m eval`
-calls a paid LLM API and never runs in CI.
+Integration tests read `THREATLENS_TEST_DSN` from the environment, or from `.env` when it is
+not exported (see `.env.example`). Only that one variable is taken from `.env`. Without it
+they skip, and the run ends with a line saying how many did. `-m eval` calls a paid LLM API
+and never runs in CI.
 
 ## Where things are
 
