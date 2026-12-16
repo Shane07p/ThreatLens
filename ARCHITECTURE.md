@@ -48,6 +48,7 @@ belongs in a module where it can be tested without a terminal.
 | `attack.py` | `parse_bundle` (pure), `ingest_attack` | STIX 2.1 → techniques, tactics, mitigations, actors, software. |
 | `nvd.py` | `parse_cve_record` (pure), `ingest_cves`, `load_kev_ids` | CVSS v3.1, falling back to v4.0, then `None`. |
 | `mappings.py` | `parse_mappings_csv` (pure), `partition_edges`, `ingest_mappings` | `ENABLES` edges from all four technique columns: primary 1.0, secondary and exploitation 0.5, uncategorized 0.25. |
+| `embed.py` | `chunk_text` (pure), `embed_nodes` | Splits node text by the model's own token count and replaces `node_chunks`. |
 
 **Invariant:** parsers are pure; writes go through `graph/store.py`; every skip is counted,
 and out-of-scope is never counted as loss.
@@ -62,19 +63,19 @@ and out-of-scope is never counted as loss.
 **Invariant:** no SQL anywhere else; no string-built SQL here.
 
 ### `retrieval/` — what the ablation table measures
-`embed.py`: `chunk_text`, `embed_nodes`, the `Encoder` protocol, `StubEncoder` for tests,
-`load_encoder` as the only place real weights load.
+`embed.py`: the `Encoder` protocol, `StubEncoder` for tests, `load_encoder` as the only place
+real weights load.
 `pipeline.py`: `retrieve`, the one entry point every configuration goes through, with
 `RetrievalQuery` in and `RetrievalResult` out. It runs vector search today, over every
 kind of node or only the kind asked for. BM25, fusion,
 graph retrieval, and reranking are planned.
 
-**Invariant:** no LangChain or LangGraph imports. **Known violation:** `embed_nodes` writes
-`node_chunks`, though retrieval is meant to be read-only. It belongs in `ingest/`.
+**Invariant:** no LangChain or LangGraph imports, and no database writes.
 
 ### `eval/`
 `metrics.py`: `hit_at_k`, `recall_at_k`, `reciprocal_rank`, `path_shape_valid`, `path_correct`,
-`claim_coverage`, `citation_validity` — pure functions that score one query or answer. The
+`claim_coverage`, `citation_validity` — pure functions that score one query or answer.
+`wilson_interval` and `bootstrap_interval` give the 95% interval over all queries. The
 harness, the config matrix, and the frozen holdout are planned.
 
 ## Cross-cutting concerns

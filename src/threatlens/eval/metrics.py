@@ -12,8 +12,11 @@ reproducible without an API call.
 
 from __future__ import annotations
 
+import math
+import random
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
+from statistics import NormalDist
 
 from threatlens.models import Edge
 
@@ -139,3 +142,48 @@ def citation_validity(cited_ids: Sequence[str], evidence_ids: set[str]) -> float
     if not cited_ids:
         return None
     return sum(1 for c in cited_ids if c in evidence_ids) / len(cited_ids)
+
+
+_Z_95 = NormalDist().inv_cdf(0.975)
+
+
+def wilson_interval(hits: Sequence[float]) -> tuple[float, float] | None:
+    """95% Wilson score interval, as (low, high), for a rate of hits and misses.
+
+    For `hit_at_k`, given one score per query. The textbook interval has no width when every
+    query hits or every query misses, which reads as certainty. This one stays honest there
+    and on small samples.
+
+    Returns None when there are no queries. Raises ValueError for any score other than 0 or 1:
+    the mean of fractional scores is not a success rate, and needs `bootstrap_interval`.
+    """
+    if any(hit not in (0, 1) for hit in hits):
+        raise ValueError("wilson_interval needs hits and misses; use bootstrap_interval")
+    if not hits:
+        return None
+    n, rate, z2 = len(hits), sum(hits) / len(hits), _Z_95**2
+    centre = rate + z2 / (2 * n)
+    margin = _Z_95 * math.sqrt(rate * (1 - rate) / n + z2 / (4 * n * n))
+    low, high = (centre - margin) / (1 + z2 / n), (centre + margin) / (1 + z2 / n)
+    # At a rate of exactly 0 or 1 the bound equals the rate, give or take float rounding.
+    return (0.0 if rate == 0 else low), (1.0 if rate == 1 else high)
+
+
+def bootstrap_interval(
+    scores: Sequence[float], *, resamples: int = 2000, seed: int = 0
+) -> tuple[float, float] | None:
+    """95% percentile bootstrap interval, as (low, high), for the mean of per-query scores.
+
+    For `recall_at_k` and `reciprocal_rank`, whose scores are fractions. It draws as many
+    queries as there are, with repeats, `resamples` times, and returns the range that holds
+    the middle 95% of the means.
+
+    The seed is fixed and the scores are sorted first, so the same scores give the same
+    interval on every run and in any order. Returns None when there are no queries.
+    """
+    if not scores:
+        return None
+    rng, ordered, n = random.Random(seed), sorted(scores), len(scores)
+    means = sorted(math.fsum(rng.choices(ordered, k=n)) / n for _ in range(resamples))
+    tail = round(resamples * 0.025)
+    return means[tail], means[-tail - 1]
