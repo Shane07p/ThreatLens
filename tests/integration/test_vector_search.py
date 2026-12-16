@@ -1,5 +1,5 @@
-"""Vector search over real pgvector: the naive baseline every other configuration is
-measured against.
+"""Vector search over real pgvector: the naive baseline, and the stronger one that searches
+only the kind of node being asked for.
 
 Vectors are written by hand. The stub encoder's vectors are all positive, so any two of
 them look alike and no test built on it could tell a right ranking from a wrong one.
@@ -30,6 +30,7 @@ pytestmark = [
 ]
 
 NAIVE = RetrievalConfig(name="A")
+FILTERED = RetrievalConfig(name="A'", filter_to_target=True)
 
 
 def _at(similarity: float, length: float = 1.0) -> list[float]:
@@ -88,11 +89,17 @@ def _plant(conn, chunks: dict[str, list[list[float]]]) -> None:
     )
 
 
-def _search(conn, limit: int = 10, exclude: frozenset[str] = frozenset()) -> RetrievalResult:
+def _search(
+    conn,
+    limit: int = 10,
+    exclude: frozenset[str] = frozenset(),
+    config: RetrievalConfig = NAIVE,
+    target_kind: str = "technique",
+) -> RetrievalResult:
     query = RetrievalQuery(
-        text="a flaw in a web server", target_kind="technique", limit=limit, exclude_ids=exclude
+        text="a flaw in a web server", target_kind=target_kind, limit=limit, exclude_ids=exclude
     )
-    return retrieve(conn, query, NAIVE, Resources(encoder=RecordingEncoder()))
+    return retrieve(conn, query, config, Resources(encoder=RecordingEncoder()))
 
 
 def _ids(result: RetrievalResult) -> list[str]:
@@ -195,3 +202,43 @@ def test_the_result_says_which_stages_ran_and_claims_no_path(conn):
 def test_two_identical_searches_give_equal_results(conn):
     _plant(conn, {f"technique:T{i:04d}": [_at(0.5)] for i in range(5)})
     assert _search(conn) == _search(conn)
+
+
+# --- searching only the kind asked for -----------------------------------------------
+
+MIXED = {
+    "software:S0001": [_at(0.9)],
+    "mitigation:M0001": [_at(0.8)],
+    "technique:T0001": [_at(0.7)],
+    "mitigation:M0002": [_at(0.6)],
+    "technique:T0002": [_at(0.5)],
+}
+
+
+@pytest.mark.parametrize(
+    ("target_kind", "expected"),
+    [
+        ("technique", ["technique:T0001", "technique:T0002"]),
+        ("mitigation", ["mitigation:M0001", "mitigation:M0002"]),
+    ],
+)
+def test_the_filter_follows_the_kind_the_query_asks_for(conn, target_kind, expected):
+    """Some questions ask for mitigations or groups. A filter fixed to techniques would score
+    zero on those however good the search was."""
+    _plant(conn, MIXED)
+    assert _ids(_search(conn, config=FILTERED, target_kind=target_kind)) == expected
+
+
+def test_the_filter_applies_before_the_ranking_is_cut(conn):
+    """The two nearest nodes are other kinds. Filtering after the cut would return nothing."""
+    _plant(conn, MIXED)
+    assert _ids(_search(conn, limit=2, config=FILTERED)) == ["technique:T0001", "technique:T0002"]
+
+
+def test_the_filter_changes_which_nodes_are_ranked_and_nothing_else(conn):
+    """The two baselines must differ by the filter alone, so the techniques keep the same
+    order and the same scores in both."""
+    _plant(conn, MIXED)
+    naive, filtered = _search(conn), _search(conn, config=FILTERED)
+    assert filtered.ranking == tuple(r for r in naive.ranking if r.node_id.startswith("technique:"))
+    assert [s.name for s in filtered.stages] == [s.name for s in naive.stages]

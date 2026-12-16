@@ -954,12 +954,13 @@ def embed_cmd(
 ) -> None:
     """Chunk node descriptions, embed with bge-small-en-v1.5, write to node_chunks.
 
-    Reads every node with a description, splits into ~300-word chunks, encodes with
-    the sentence-transformer model, and writes the vectors into the node_chunks table.
-    Idempotent — re-running replaces existing chunks.
+    Reads every node with a description, splits it into chunks the model can read whole,
+    encodes them with the sentence-transformer model, and replaces the node_chunks table.
+    Idempotent — re-running the same graph gives the same chunks.
     """
     from threatlens.graph.store import count_node_chunks, get_engine
-    from threatlens.retrieval.embed import embed_nodes, load_encoder
+    from threatlens.ingest.embed import embed_nodes
+    from threatlens.retrieval.embed import load_encoder
 
     console.print("[dim]Loading encoder model (first run downloads ~130 MB)...[/dim]")
     try:

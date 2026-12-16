@@ -355,3 +355,18 @@ def test_a_header_only_mappings_file_is_refused_and_changes_nothing(conn, tmp_pa
         ingest_mappings(write_mappings(tmp_path, []), "m2", conn)
 
     assert graph_rows(conn) == before
+
+
+def test_mappings_that_match_nothing_in_the_graph_are_refused_and_change_nothing(conn, tmp_path):
+    """The file has rows, so it is not empty, but none joins a CVE and a technique the graph
+    holds. Every row is dropped, and what is left to write is as empty as a blank file."""
+    before = loaded_graph(conn, tmp_path)
+
+    with pytest.raises(ValueError, match="none of the 2 mappings"):
+        ingest_mappings(
+            write_mappings(tmp_path, ["CVE-2099-0001,T1190,,,,", "CVE-2021-44228,T9999,,,,"]),
+            "m2",
+            conn,
+        )
+
+    assert graph_rows(conn) == before

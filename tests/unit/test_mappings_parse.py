@@ -15,7 +15,7 @@ from threatlens.ingest.mappings import parse_mappings_csv
 FIXTURE = Path(__file__).parent.parent / "fixtures" / "mini-mappings.csv"
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def parsed():
     return parse_mappings_csv(FIXTURE)
 

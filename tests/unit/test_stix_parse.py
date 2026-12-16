@@ -18,7 +18,7 @@ FIXTURE = Path(__file__).parent.parent / "fixtures" / "mini-attack-bundle.json"
 EXPECTED = Path(__file__).parent.parent / "fixtures" / "expected_graph.json"
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def graph():
     return parse_bundle(FIXTURE)
 

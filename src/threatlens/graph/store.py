@@ -87,13 +87,21 @@ def ping(engine: Engine) -> bool:
         return False
 
 
+# A server that never answers must not hang the CLI. A DSN can set its own limit with
+# `?connect_timeout=`.
+CONNECT_TIMEOUT_SECONDS = 5
+
+
 def get_engine(url: str | None = None) -> Engine:
     """Build an Engine. Tests pass a URL explicitly; production reads config."""
     if url is None:
         from threatlens.config import get_settings
 
         url = get_settings().database_url
-    return create_engine(normalize_dsn(url), future=True)
+    dsn = make_url(normalize_dsn(url))
+    if "connect_timeout" not in dsn.query:
+        dsn = dsn.update_query_dict({"connect_timeout": str(CONNECT_TIMEOUT_SECONDS)})
+    return create_engine(dsn, future=True)
 
 
 def _split_statements(sql: str) -> list[str]:
@@ -302,7 +310,7 @@ def neighbors(conn: Connection, node_id: str, kinds: list[str]) -> list[tuple[Ed
 
 # ── node_chunks operations ───────────────────────────────────────────────────
 
-_DELETE_NODE_CHUNKS = text("DELETE FROM node_chunks WHERE node_id = :node_id")
+_DELETE_ALL_CHUNKS = text("DELETE FROM node_chunks")
 
 _INSERT_CHUNK = text("""
     INSERT INTO node_chunks (node_id, chunk_ix, text, embedding)
@@ -322,12 +330,6 @@ _NODES_WITH_DESCRIPTIONS = text("""
 """)
 
 
-def delete_node_chunks(conn: Connection, node_id: str) -> int:
-    """Remove all chunks for a node. Returns the number of rows deleted."""
-    result = conn.execute(_DELETE_NODE_CHUNKS, {"node_id": node_id})
-    return result.rowcount
-
-
 def upsert_node_chunks(
     conn: Connection,
     chunks: Iterable[dict],
@@ -338,6 +340,16 @@ def upsert_node_chunks(
         return 0
     conn.execute(_INSERT_CHUNK, rows)
     return len(rows)
+
+
+def replace_node_chunks(conn: Connection, chunks: Iterable[dict]) -> int:
+    """Make node_chunks hold exactly these rows, in the caller's transaction.
+
+    Takes the same dicts as `upsert_node_chunks`. An upsert alone would leave behind the
+    chunks of a node whose text is gone or got shorter. Returns the number of rows written.
+    """
+    conn.execute(_DELETE_ALL_CHUNKS)
+    return upsert_node_chunks(conn, chunks)
 
 
 def count_node_chunks(conn: Connection) -> int:
@@ -358,9 +370,11 @@ def nodes_with_descriptions(conn: Connection) -> list[Node]:
 # COLLATE "C" orders tied ids by byte, as Python does. The database's own collation
 # depends on how the server was set up, and may skip the dot in T1059.001.
 _NEAREST_NODES = text("""
-    SELECT node_id, max(1 - (embedding <=> CAST(:embedding AS vector))) AS score
+    SELECT node_id, max(1 - (node_chunks.embedding <=> CAST(:embedding AS vector))) AS score
     FROM node_chunks
+    JOIN nodes ON nodes.id = node_chunks.node_id
     WHERE node_id <> ALL(:exclude)
+      AND (CAST(:kind AS text) IS NULL OR nodes.kind = :kind)
     GROUP BY node_id
     ORDER BY score DESC, node_id COLLATE "C"
     LIMIT :limit
@@ -368,18 +382,41 @@ _NEAREST_NODES = text("""
 
 
 def nearest_nodes(
-    conn: Connection, embedding: list[float], limit: int, exclude: Collection[str] = ()
+    conn: Connection,
+    embedding: list[float],
+    limit: int | None,
+    exclude: Collection[str] = (),
+    kind: str | None = None,
 ) -> list[tuple[str, float]]:
-    """The `limit` nodes whose text is closest to `embedding`, as (node id, similarity).
+    """The nodes whose text is closest to `embedding`, as (node id, similarity).
 
-    Best first. A node scores as its single best chunk. Every kind of node is included.
-    Ids in `exclude` are left out before the limit applies, so they do not shorten the list.
+    Best first. A node scores as its single best chunk. Every kind of node is included
+    unless `kind` names one. Other kinds and ids in `exclude` are left out before the limit
+    applies, so they do not shorten the list. A `limit` of None returns every node.
     """
     rows = conn.execute(
         _NEAREST_NODES,
-        {"embedding": str(embedding), "exclude": list(exclude), "limit": limit},
+        {
+            "embedding": str(embedding),
+            "exclude": list(exclude),
+            "kind": kind,
+            "limit": limit,
+        },
     )
     return [(r.node_id, r.score) for r in rows]
+
+
+_ALL_CHUNKS = text("""
+    SELECT node_id, nodes.kind, node_chunks.text
+    FROM node_chunks
+    JOIN nodes ON nodes.id = node_chunks.node_id
+    ORDER BY node_id COLLATE "C", chunk_ix
+""")
+
+
+def all_chunks(conn: Connection) -> list[tuple[str, str, str]]:
+    """The text of every chunk, as (node id, node kind, text)."""
+    return [(r.node_id, r.kind, r.text) for r in conn.execute(_ALL_CHUNKS)]
 
 
 # ── derived edges ────────────────────────────────────────────────────────────
