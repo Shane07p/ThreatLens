@@ -59,6 +59,12 @@ time. (LLM provider calls are a separate concern and belong to `llm/`.)
 - If a non-empty file yields zero usable rows, fail loudly. That outcome is never a
   legitimate result.
 
+## Embedding traps
+
+- The model ignores text past its token limit without an error. Count with its own tokenizer,
+  node name included: a 300-word limit still left 63 of 1,839 ATT&CK chunks too long.
+- Cutting inside a word changes its tokens, so count a piece again after cutting it.
+
 ## HTTP traps
 
 - `Content-Length` describes the *encoded* body. httpx decodes gzip transparently, so never

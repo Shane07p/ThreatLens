@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.29.0",
+    "huggingface-hub>=1.30.0",
     "pgvector>=0.5.1",
     "psycopg[binary]>=3.3.9",
     "python-dotenv>=1.2.4",

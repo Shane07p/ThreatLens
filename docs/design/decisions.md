@@ -94,6 +94,9 @@ exceed that, so naive embedding silently drops the tail of exactly the longest, 
 detailed descriptions — a quiet recall loss that would be attributed to the retrieval
 strategy instead of the encoder.
 
+Chunks are measured with the model's tokenizer, node name included. The first version counted
+300 words instead, and 63 of the 1,839 ATT&CK chunks were still too long, up to 855 tokens.
+
 ---
 
 ### D7 — ATT&CK ids come from `external_references`

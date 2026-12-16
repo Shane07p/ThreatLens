@@ -14,13 +14,14 @@ contain are built inline.
 
 from __future__ import annotations
 
+import logging
 import re
 from pathlib import Path
 
 import pytest
 
 from threatlens.ingest.fetch import collect_scoped_cve_ids
-from threatlens.ingest.mappings import parse_mappings_csv
+from threatlens.ingest.mappings import parse_mappings_csv, read_mappings_rows
 
 UPSTREAM = Path(__file__).parent.parent / "fixtures" / "mappings-upstream-sample.csv"
 REAL_FILE = Path("data/raw/Att&ckToCveMappings.csv")
@@ -140,9 +141,43 @@ def test_an_invalid_token_is_counted_and_the_valid_ones_are_kept(tmp_path):
     assert skipped == 2
 
 
+def test_losses_add_up_across_rows_and_cells_and_each_is_logged(tmp_path, caplog):
+    """Two rows with no CVE id, then one and two bad tokens in different cells of a third."""
+    path = write_csv(tmp_path, ",T1190,,,,\n,T1566,,,,\nCVE-2020-0008,T1059; T99,TA01; T1,,,,\n")
+
+    with caplog.at_level(logging.WARNING, logger="threatlens.ingest.mappings"):
+        edges, skipped = parse_mappings_csv(path)
+
+    assert len(edges) == 1
+    assert skipped == 5
+    logged = [r.getMessage() for r in caplog.records]
+    assert ["no CVE ID" in m for m in logged] == [True, True, False, False]
+    assert "T1190" in logged[0] and "T1566" in logged[1]
+    for message, parts in zip(
+        logged[2:],
+        [("1 malformed", "Primary Impact", "T1059; T99"), ("2 ", "Secondary Impact", "TA01; T1")],
+        strict=True,
+    ):
+        assert all(part in message for part in ("CVE-2020-0008", *parts)), message
+
+
+def test_a_line_break_inside_a_quoted_cell_is_kept_as_written(tmp_path):
+    """The csv module needs the file opened with newline="", or it rewrites the cell."""
+    path = write_csv(tmp_path, 'CVE-2020-0009,"T1059;\nT1105",,,,\n')
+    [row] = read_mappings_rows(path)
+    assert row["Primary Impact"] == "T1059;\r\nT1105"
+
+
 @pytest.mark.parametrize(
     "cell",
-    ["T1059;T1105", "T1059 ; T1105", "T1059,T1105", " T1059;  T1105 ;", "t1059; t1105"],
+    [
+        "T1059;T1105",
+        "T1059 ; T1105",
+        "T1059,T1105",
+        " T1059;  T1105 ;",
+        "t1059; t1105",
+        "T1059;;T1105",
+    ],
 )
 def test_separator_and_spacing_variants_all_split_the_same_way(tmp_path, cell):
     path = write_csv(tmp_path, f'CVE-2020-0004,"{cell}",,,,\n')

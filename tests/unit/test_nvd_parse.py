@@ -15,7 +15,7 @@ from threatlens.ingest.nvd import parse_cve_record
 FIXTURE = Path(__file__).parent.parent / "fixtures" / "nvd-sample.json"
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def records():
     raw = json.loads(FIXTURE.read_text(encoding="utf-8"))
     return {v["cve"]["id"]: parse_cve_record(v["cve"]) for v in raw["vulnerabilities"]}
@@ -29,6 +29,7 @@ def test_node_id_follows_convention(records):
     assert n.id == "cve:CVE-2021-44228"
     assert n.kind == "cve"
     assert n.external_id == "CVE-2021-44228"
+    assert n.name == "CVE-2021-44228"
 
 
 # --- Description handling ---
@@ -96,6 +97,12 @@ def test_record_without_id_returns_none():
 
 def test_record_with_empty_id_returns_none():
     assert parse_cve_record({"id": "", "descriptions": []}) is None
+
+
+@pytest.mark.parametrize("raw", [None, [], "CVE-2024-0001", 7])
+def test_a_record_that_is_not_an_object_returns_none(raw):
+    """One stray value in the vulnerabilities list must not end a long ingest."""
+    assert parse_cve_record(raw) is None
 
 
 def test_record_with_empty_metrics_has_none_score():

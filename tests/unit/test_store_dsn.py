@@ -10,9 +10,11 @@ every integration test on every contributor's machine breaks.
 
 from __future__ import annotations
 
+import psycopg
 import pytest
+from sqlalchemy.exc import OperationalError
 
-from threatlens.graph.store import normalize_dsn
+from threatlens.graph.store import get_engine, normalize_dsn
 
 # ── Core transformations ────────────────────────────────────────────────────
 
@@ -124,3 +126,32 @@ class TestEdgeCases:
     def test_url_with_no_scheme(self):
         """No scheme at all — pass through without crashing."""
         assert normalize_dsn("host:5432/db") == "host:5432/db"
+
+
+# ── Connection timeout ──────────────────────────────────────────────────────
+
+
+class TestConnectTimeout:
+    """Docker Desktop on Windows can leave a connection to `localhost` waiting on IPv6 instead
+    of refusing it. With no limit, `threatlens doctor` hung for minutes and reported nothing."""
+
+    @staticmethod
+    def timeout_used(monkeypatch: pytest.MonkeyPatch, dsn: str) -> int:
+        """The timeout psycopg is given when an engine for this DSN connects."""
+        calls: list[dict] = []
+
+        def connect(*args, **kwargs):
+            calls.append(kwargs)
+            raise psycopg.OperationalError("stop here")
+
+        monkeypatch.setattr(psycopg, "connect", connect)
+        with pytest.raises(OperationalError):
+            get_engine(dsn).connect()
+        return int(calls[0]["connect_timeout"])
+
+    def test_an_unreachable_database_fails_within_seconds(self, monkeypatch):
+        assert 0 < self.timeout_used(monkeypatch, "postgresql://u:p@host/db") <= 10
+
+    def test_a_timeout_in_the_dsn_wins(self, monkeypatch):
+        dsn = "postgresql://u:p@host/db?connect_timeout=60"
+        assert self.timeout_used(monkeypatch, dsn) == 60
