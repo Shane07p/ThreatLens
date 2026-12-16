@@ -88,6 +88,27 @@ class TestConfigIsOnlyEnvReader:
             )
 
 
+class TestRetrievalNeverWrites:
+    """Query-time code only reads. A search that could change what it searches would make the
+    order of the queries part of the result."""
+
+    @pytest.mark.parametrize(
+        "filepath", _python_files(SRC_ROOT / "retrieval"), ids=lambda p: str(p.name)
+    )
+    def test_no_store_write_is_imported(self, filepath: Path):
+        tree = ast.parse(filepath.read_text(encoding="utf-8"))
+        imported = {
+            alias.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and node.module == "threatlens.graph.store"
+            for alias in node.names
+        }
+        writers = {
+            name for name in imported if name.startswith(("upsert", "replace", "delete", "record"))
+        }
+        assert not writers, f"{filepath.name} imports store writes: {sorted(writers)}"
+
+
 class TestConfigModuleDoesAccessEnv:
     """Sanity check: config.py SHOULD contain env reads — otherwise our detector is broken."""
 

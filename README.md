@@ -104,6 +104,9 @@ docker compose up -d db        # Postgres 16 + pgvector, plus a test database
 uv run threatlens db init      # apply the schema
 ```
 
+If port 5432 is already taken, or connecting is slow on Windows, see
+[setup.md](docs/conventions/setup.md#port-5432-already-in-use).
+
 ### 5. Verify
 
 ```bash
@@ -158,6 +161,7 @@ measured independently:
 | # | Configuration | hit@1 | hit@5 | recall@5 | MRR | Groundedness |
 |---|---|---|---|---|---|---|
 | A | Vector search only (naive RAG baseline) | — | — | — | — | — |
+| A′ | + only the kind of node asked for (strong baseline) | — | — | — | — | — |
 | B | + BM25 hybrid (RRF) | — | — | — | — | — |
 | C | + graph traversal (GraphRAG) | — | — | — | — | — |
 | D | + cross-encoder reranking | — | — | — | — | — |

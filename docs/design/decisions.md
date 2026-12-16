@@ -94,6 +94,9 @@ exceed that, so naive embedding silently drops the tail of exactly the longest, 
 detailed descriptions — a quiet recall loss that would be attributed to the retrieval
 strategy instead of the encoder.
 
+Chunks are measured with the model's tokenizer, node name included. The first version counted
+300 words instead, and 63 of the 1,839 ATT&CK chunks were still too long, up to 855 tokens.
+
 ---
 
 ### D7 — ATT&CK ids come from `external_references`
@@ -543,3 +546,44 @@ main query is a CVE description, which is itself a passage.
 - The prefix was not measured here. It may be compared on dev queries before the settings are
   frozen, and any change applies to every row.
 - The HNSW index stays in `schema.sql`, unused by ranking.
+
+---
+
+### D27 — The strong baseline filters to the kind asked for, and B builds on it
+
+**Spec says:** rows A–E, with B adding BM25 to A.
+
+**We do:** add row A′ between them (#39): the same search as A, restricted to the query's
+`target_kind`. B, C and D keep that filter.
+
+**Why:** if B built on A, the step from B to C would add two things, the graph and a narrower
+set of candidates, and the second is free. With the filter already in B, that step measures the
+graph. The filter follows the question instead of always meaning techniques, because the
+multi-hop questions (#95) ask for mitigations, groups and tactics. A technique filter would
+score zero on those by construction, and the graph would win against nothing.
+
+**Consequences:**
+- A is the only row that ranks every kind of node. Filtering while scoring instead would make A
+  and A′ the same row, so scoring never filters.
+- A′ is told which kind of answer is wanted. That is fair, because every later row is too.
+- If A′ comes close to the graph rows, that is the finding, and it is reported.
+
+---
+
+### D28 — BM25 gives common words no weight, and rankings are fused whole
+
+**Library default:** `rank-bm25` gives a word found in more than half of the texts a quarter of
+the average weight (`epsilon = 0.25`).
+
+**We do:** set `epsilon = 0`, so such a word counts for nothing (#47). Reciprocal rank fusion
+takes the complete dense and lexical rankings, and the result is cut to `limit` at the end.
+
+**Why:** the default puts a step in the wrong place. On the ATT&CK chunks the average weight is
+6.25, so "the" would get 1.56, while "adversaries", found in just under half of them, gets 0.33.
+With zero, weights only fall as a word gets more common, and no stopword list has to be chosen.
+Cutting each ranking before fusing adds a setting that changes results: a node's fused score
+would depend on how long a ranking was asked for, and so would hit@5.
+
+**Consequences:**
+- `k1` and `b` stay at the library's defaults. If they are tuned, that happens on dev queries.
+- Fusing whole rankings costs about 2 ms here, so there is no reason to cut them.

@@ -31,7 +31,7 @@ Ground truth is every technique in any of the four mapping columns (decisions.md
 holdout technique keeps the column it came from. Every row is reported twice, side by side:
 on the full ground truth and on the impact-only subset (373 CVEs), so a gain that exists only
 on `Uncategorized` labels is visible as such (D25). Small either way. **Report n and a
-95% Wilson interval on every accuracy number.** A 6-point gap on n=164 may not be a gap.
+95% interval on every accuracy number.** A 6-point gap on n=164 may not be a gap.
 
 ## Two tasks, two tables
 
@@ -87,6 +87,10 @@ them. Rules that apply to all of them:
 - **Rankings are deduplicated first.** Several chunks of one technique take one place.
 - **Matching is exact.** `T1059.001` is not `T1059`.
 - **An empty ranking is a miss** and stays in the average.
+- **The interval fits the score.** `hit@k` is a rate of hits and misses, so it gets a Wilson
+  interval (`wilson_interval`). `recall@k` and `mrr` average fractions, where Wilson does not
+  apply, so they get a bootstrap over queries with a fixed seed (`bootstrap_interval`).
+  Overlapping intervals do not settle whether two rows differ; that needs a paired test.
 - **Nothing to score is N/A, not 1.0.** An answer with no claims, or no citation markers,
   returns `None`.
 - **A plausible path is not a correct one.** `path_shape_valid` checks only the kinds in the
@@ -104,12 +108,17 @@ every row differs by exactly one component. The table below is laid out for Tabl
 | # | Configuration | hit@1 | hit@5 | recall@5 | MRR | path_correct | groundedness | p50 latency |
 |---|---|---|---|---|---|---|---|---|
 | A | Vector search only (naive RAG baseline) | | | | — | — | | |
+| A′ | + only the kind of node asked for (strong baseline) | | | | — | — | | |
 | B | + BM25 hybrid (RRF) | | | | | — | | |
 | C | + graph traversal (GraphRAG) | | | | | | | |
 | D | + cross-encoder reranking | | | | | | | |
 | E | + agentic re-query (full system) | | | | | | | |
 
 Fill with real measured numbers. An empty cell is honest; a guessed cell is fraud.
+
+**B builds on A′, not on A** ([decisions.md](decisions.md) D27). The filter follows the question:
+techniques in Table 1, and mitigations, groups or tactics in Table 2. It is part of the
+configuration and never of the scoring. Dropping other kinds while scoring would turn A into A′.
 
 **One LLM provider per table.** Configs A–D are LLM-free; any row that uses an LLM uses the
 same provider and model as every other row in that table. Mixing providers across rows
