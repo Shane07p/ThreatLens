@@ -277,6 +277,15 @@ in WSL on Windows:
 uv run mutmut run     # then: uv run mutmut results, uv run mutmut browse
 ```
 
+mutmut runs only the tests it saw call a function. A `scope="module"` fixture that calls the
+parser calls it once, so only the first test using it counts, and mutants the others would
+catch are reported as surviving. Keep a fixture that calls code under test at the default
+scope.
+
+Some survivors are not gaps. A change that cannot alter the result (`"utf-8"` to `"UTF-8"`,
+`strict=True` on lists already checked for length) has no test that could fail. Neither do we
+pin the wording of a log or error message: test the ids and counts it reports instead.
+
 ## Test-case report
 
 Every test can be listed as a row of a CSV — what it checks, how, and what happened:
