@@ -273,6 +273,14 @@ def ingest_mappings(
             len(absent_cves),
         )
 
+    # Rows that join nothing in the graph leave as little to write as an empty file does.
+    if not resolvable:
+        raise ValueError(
+            f"none of the {len(edges)} mappings in {mappings_path.name} joins a CVE and a "
+            "technique in the graph; refusing to remove every ENABLES edge. "
+            "Run 'threatlens ingest attack' and 'threatlens ingest cves' first"
+        )
+
     total_dropped = len(dropped_technique) + len(dropped_source)
     _, n_edges, _, removed = replace_snapshot(conn, [], ["ENABLES"], [], resolvable)
     if removed:
