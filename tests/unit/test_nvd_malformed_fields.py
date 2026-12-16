@@ -69,9 +69,11 @@ def test_an_unusable_score_is_flagged_not_silently_dropped(bad_score):
     [
         ({"descriptions": "a string, not a list"}, ["descriptions"]),
         ({"descriptions": [None]}, ["descriptions"]),
+        ({"descriptions": [{"lang": "en", "value": 5}]}, ["descriptions"]),
         ({"metrics": "not a dict"}, ["metrics"]),
         ({"metrics": {"cvssMetricV31": "not a list"}}, ["metrics"]),
         ({"metrics": {"cvssMetricV31": [None]}}, ["metrics"]),
+        ({"metrics": {"cvssMetricV31": [{"cvssData": "9.8"}]}}, ["metrics"]),
         ({"metrics": metrics(baseScore=5.0, vectorString=42)}, ["cvss_vector"]),
         ({"references": "https://example.test"}, ["references"]),
         ({"published": 20240101}, ["published"]),
@@ -89,6 +91,22 @@ def test_a_bad_reference_is_flagged_and_the_good_ones_are_kept():
     assert node.attrs["malformed_fields"] == ["references"]
 
 
+def test_a_corrupt_translation_does_not_hide_the_english_description():
+    """The entry that cannot be read comes first, so giving up there would lose the text."""
+    node = parse_cve_record(
+        {"id": CVE, "descriptions": ["corrupt", {"lang": "en", "value": "A flaw."}]}
+    )
+    assert node.description == "A flaw."
+    assert node.attrs["malformed_fields"] == ["descriptions"]
+
+
+def test_a_corrupt_v31_metric_still_falls_back_to_v40():
+    v40 = {"cvssData": {"baseScore": 7.5, "vectorString": "CVSS:4.0/AV:N"}}
+    node = parse_cve_record(record(metrics={"cvssMetricV31": ["corrupt"], "cvssMetricV40": [v40]}))
+    assert (node.attrs["cvss_score"], node.attrs["cvss_version"]) == (7.5, "4.0")
+    assert node.attrs["malformed_fields"] == ["metrics"]
+
+
 def test_several_corrupt_fields_are_listed_once_each_in_order():
     node = parse_cve_record(
         {"id": CVE, "references": [None, None], "metrics": metrics(baseScore="x"), "published": 1}
@@ -96,12 +114,12 @@ def test_several_corrupt_fields_are_listed_once_each_in_order():
     assert node.attrs["malformed_fields"] == ["cvss_score", "published", "references"]
 
 
-def test_the_warning_names_the_cve_and_the_field(caplog):
+def test_the_warning_names_the_cve_and_every_field(caplog):
     with caplog.at_level(logging.WARNING, logger="threatlens.ingest.nvd"):
-        parse_cve_record(record(metrics=metrics(baseScore="high")))
-    message = " ".join(r.getMessage() for r in caplog.records)
+        parse_cve_record(record(metrics=metrics(baseScore="high"), published=7))
+    [message] = [r.getMessage() for r in caplog.records]
     assert CVE in message
-    assert "cvss_score" in message
+    assert "cvss_score, published" in message
 
 
 # --- the ingest counts them ---------------------------------------------------------------
