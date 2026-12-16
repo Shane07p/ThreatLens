@@ -546,3 +546,24 @@ main query is a CVE description, which is itself a passage.
 - The prefix was not measured here. It may be compared on dev queries before the settings are
   frozen, and any change applies to every row.
 - The HNSW index stays in `schema.sql`, unused by ranking.
+
+---
+
+### D27 — The strong baseline filters to the kind asked for, and B builds on it
+
+**Spec says:** rows A–E, with B adding BM25 to A.
+
+**We do:** add row A′ between them (#39): the same search as A, restricted to the query's
+`target_kind`. B, C and D keep that filter.
+
+**Why:** if B built on A, the step from B to C would add two things, the graph and a narrower
+set of candidates, and the second is free. With the filter already in B, that step measures the
+graph. The filter follows the question instead of always meaning techniques, because the
+multi-hop questions (#95) ask for mitigations, groups and tactics. A technique filter would
+score zero on those by construction, and the graph would win against nothing.
+
+**Consequences:**
+- A is the only row that ranks every kind of node. Filtering while scoring instead would make A
+  and A′ the same row, so scoring never filters.
+- A′ is told which kind of answer is wanted. That is fair, because every later row is too.
+- If A′ comes close to the graph rows, that is the finding, and it is reported.

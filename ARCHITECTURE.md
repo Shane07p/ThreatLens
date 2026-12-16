@@ -66,7 +66,8 @@ and out-of-scope is never counted as loss.
 `embed.py`: the `Encoder` protocol, `StubEncoder` for tests, `load_encoder` as the only place
 real weights load.
 `pipeline.py`: `retrieve`, the one entry point every configuration goes through, with
-`RetrievalQuery` in and `RetrievalResult` out. It runs naive vector search today. BM25, fusion,
+`RetrievalQuery` in and `RetrievalResult` out. It runs vector search today, over every
+kind of node or only the kind asked for. BM25, fusion,
 graph retrieval, and reranking are planned.
 
 **Invariant:** no LangChain or LangGraph imports, and no database writes.

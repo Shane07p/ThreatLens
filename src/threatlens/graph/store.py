@@ -370,9 +370,11 @@ def nodes_with_descriptions(conn: Connection) -> list[Node]:
 # COLLATE "C" orders tied ids by byte, as Python does. The database's own collation
 # depends on how the server was set up, and may skip the dot in T1059.001.
 _NEAREST_NODES = text("""
-    SELECT node_id, max(1 - (embedding <=> CAST(:embedding AS vector))) AS score
+    SELECT node_id, max(1 - (node_chunks.embedding <=> CAST(:embedding AS vector))) AS score
     FROM node_chunks
+    JOIN nodes ON nodes.id = node_chunks.node_id
     WHERE node_id <> ALL(:exclude)
+      AND (CAST(:kind AS text) IS NULL OR nodes.kind = :kind)
     GROUP BY node_id
     ORDER BY score DESC, node_id COLLATE "C"
     LIMIT :limit
@@ -380,16 +382,26 @@ _NEAREST_NODES = text("""
 
 
 def nearest_nodes(
-    conn: Connection, embedding: list[float], limit: int, exclude: Collection[str] = ()
+    conn: Connection,
+    embedding: list[float],
+    limit: int,
+    exclude: Collection[str] = (),
+    kind: str | None = None,
 ) -> list[tuple[str, float]]:
     """The `limit` nodes whose text is closest to `embedding`, as (node id, similarity).
 
-    Best first. A node scores as its single best chunk. Every kind of node is included.
-    Ids in `exclude` are left out before the limit applies, so they do not shorten the list.
+    Best first. A node scores as its single best chunk. Every kind of node is included
+    unless `kind` names one. Other kinds and ids in `exclude` are left out before the limit
+    applies, so they do not shorten the list.
     """
     rows = conn.execute(
         _NEAREST_NODES,
-        {"embedding": str(embedding), "exclude": list(exclude), "limit": limit},
+        {
+            "embedding": str(embedding),
+            "exclude": list(exclude),
+            "kind": kind,
+            "limit": limit,
+        },
     )
     return [(r.node_id, r.score) for r in rows]
 
