@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import socket
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -21,6 +22,11 @@ from hypothesis import settings
 # The test-case report (`--case-report=PATH`). Importing its hooks into this namespace is
 # what registers them with pytest; see tests/case_report.py.
 from case_report import pytest_addoption, pytest_configure  # noqa: F401
+from dotenv_dsn import export_test_dsn_from_dotenv, skipped_for_missing_dsn
+
+# Before any module is collected: integration modules decide whether to skip from the
+# environment, so a DSN kept only in `.env` has to be in it by then. See tests/dotenv_dsn.py.
+export_test_dsn_from_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 # Property-based tests. CI derandomizes, so a red build always reproduces with the same
 # inputs instead of failing on one unlucky draw and passing on the rerun; local runs explore
@@ -90,3 +96,16 @@ def database_url() -> str:
 def fixtures_dir() -> str:
     """Path to `tests/fixtures/`."""
     return FIXTURES
+
+
+def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
+    """Say plainly when database tests did not run. A skipped test that should have run is
+    worse than a failing one, and a green run with 100 of them skipped looks like a pass."""
+    missing = skipped_for_missing_dsn(terminalreporter.stats.get("skipped", []))
+    if missing:
+        terminalreporter.write_sep(
+            "!",
+            f"{missing} database tests skipped: THREATLENS_TEST_DSN is not set in the "
+            "environment or in .env",
+            yellow=True,
+        )

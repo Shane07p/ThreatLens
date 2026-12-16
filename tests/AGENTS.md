@@ -19,7 +19,9 @@ rather than an accident.
 `conftest.py` blocks network access for tests not marked `db` or `eval` — Python sockets
 *and* psycopg's `connect`, since libpq opens its own sockets in C where a socket patch cannot
 see them. Integration tests connect through `THREATLENS_TEST_DSN` and truncate their
-tables in a fixture.
+tables in a fixture. `conftest.py` copies that one variable from `.env` when the environment
+lacks it ([dotenv_dsn.py](dotenv_dsn.py)), and ends the run with a warning line when database
+tests skipped for want of it.
 
 ## Beyond example tests
 
