@@ -310,7 +310,7 @@ def neighbors(conn: Connection, node_id: str, kinds: list[str]) -> list[tuple[Ed
 
 # ── node_chunks operations ───────────────────────────────────────────────────
 
-_DELETE_NODE_CHUNKS = text("DELETE FROM node_chunks WHERE node_id = :node_id")
+_DELETE_ALL_CHUNKS = text("DELETE FROM node_chunks")
 
 _INSERT_CHUNK = text("""
     INSERT INTO node_chunks (node_id, chunk_ix, text, embedding)
@@ -330,12 +330,6 @@ _NODES_WITH_DESCRIPTIONS = text("""
 """)
 
 
-def delete_node_chunks(conn: Connection, node_id: str) -> int:
-    """Remove all chunks for a node. Returns the number of rows deleted."""
-    result = conn.execute(_DELETE_NODE_CHUNKS, {"node_id": node_id})
-    return result.rowcount
-
-
 def upsert_node_chunks(
     conn: Connection,
     chunks: Iterable[dict],
@@ -346,6 +340,16 @@ def upsert_node_chunks(
         return 0
     conn.execute(_INSERT_CHUNK, rows)
     return len(rows)
+
+
+def replace_node_chunks(conn: Connection, chunks: Iterable[dict]) -> int:
+    """Make node_chunks hold exactly these rows, in the caller's transaction.
+
+    Takes the same dicts as `upsert_node_chunks`. An upsert alone would leave behind the
+    chunks of a node whose text is gone or got shorter. Returns the number of rows written.
+    """
+    conn.execute(_DELETE_ALL_CHUNKS)
+    return upsert_node_chunks(conn, chunks)
 
 
 def count_node_chunks(conn: Connection) -> int:
