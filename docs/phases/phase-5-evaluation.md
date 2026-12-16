@@ -23,9 +23,9 @@ order.
    actually traverse `cve → technique → tactic`, not just surface the right node? Node
    recall alone does not demonstrate multi-hop retrieval; the path does.
 
-3. **Confidence intervals.** ~160 holdout CVEs is small. Report a 95% Wilson interval on
-   every proportion. A 6-point gap at n=160 may not be a gap, and claiming it is will not
-   survive scrutiny.
+3. **Confidence intervals.** ~160 holdout CVEs is small. Report a 95% interval on
+   every score: Wilson for hit@k, bootstrap for recall@k and MRR. A 6-point gap at n=160 may
+   not be a gap, and claiming it is will not survive scrutiny.
 
 4. **Run the matrix.**
    ```bash
