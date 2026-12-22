@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
+from threatlens.retrieval import pipeline
 from threatlens.retrieval.embed import StubEncoder
 from threatlens.retrieval.pipeline import (
     RankedNode,
@@ -16,6 +18,7 @@ from threatlens.retrieval.pipeline import (
     Stage,
     retrieve,
 )
+from threatlens.retrieval.rerank import Reranker
 
 
 def _result(seconds: float, score: float = 0.9) -> RetrievalResult:
@@ -42,4 +45,28 @@ def test_a_query_with_no_text_is_refused(blank: str):
     query = RetrievalQuery(text=blank, target_kind="technique", limit=5)
     with pytest.raises(ValueError, match="no text"):
         retrieve(conn, query, RetrievalConfig(name="A"), Resources(encoder=StubEncoder()))
+    conn.execute.assert_not_called()
+
+
+@pytest.mark.negative
+def test_reranking_without_a_loaded_reranker_is_refused():
+    conn = Mock()
+    query = RetrievalQuery(text="print spooler flaw", target_kind="technique", limit=5)
+    with pytest.raises(ValueError, match="reranker"):
+        retrieve(
+            conn, query, RetrievalConfig(name="D", rerank=True), Resources(encoder=StubEncoder())
+        )
+    conn.execute.assert_not_called()
+
+
+@pytest.mark.negative
+def test_a_reranked_ranking_longer_than_what_was_reranked_is_refused(monkeypatch):
+    """Past the reranked candidates there is no reranker score. Appending the rest in their
+    old order would put two scales in one ranking; cutting them off would shorten it."""
+    monkeypatch.setattr(pipeline, "get_settings", lambda: SimpleNamespace(rerank_candidates=10))
+    conn = Mock()
+    query = RetrievalQuery(text="print spooler flaw", target_kind="technique", limit=11)
+    resources = Resources(encoder=StubEncoder(), reranker=Reranker(Mock()))
+    with pytest.raises(ValueError, match="10"):
+        retrieve(conn, query, RetrievalConfig(name="D", rerank=True), resources)
     conn.execute.assert_not_called()

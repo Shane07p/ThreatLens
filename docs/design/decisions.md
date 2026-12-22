@@ -587,3 +587,27 @@ would depend on how long a ranking was asked for, and so would hit@5.
 **Consequences:**
 - `k1` and `b` stay at the library's defaults. If they are tuned, that happens on dev queries.
 - Fusing whole rankings costs about 2 ms here, so there is no reason to cut them.
+
+---
+
+### D29 — Reranking reorders the candidates; it does not cut the ranking to 12
+
+**Design said:** rerank the top ~50 fused candidates and keep the top 12 as the evidence set.
+
+**We do:** row D reranks the first `rerank_candidates` (50) with `BAAI/bge-reranker-base`,
+pinned to a commit, and returns the ranking at the same `limit` as every other row (#59). The
+top 12 (`evidence_top_n`) are chosen when evidence is picked for an answer, outside `retrieve`.
+A `limit` above `rerank_candidates` is refused.
+
+**Why:** reciprocal rank and hit@k depend on how long the ranking is, so a 12-long row D could
+not be compared with a 50-long row C. Past the reranked nodes there is no reranker score;
+appending them in their old order would put two scales in one ranking, and dropping them
+would shorten it.
+
+**Consequences:**
+- A node below the first 50 can never be lifted by the reranker. Row D's recall@50 equals the
+  row it builds on, and only the order within the top 50 changes.
+- A node scores as its best chunk, as in dense and keyword search, so the reranker scores every
+  chunk of every candidate. That is its cost on a CPU, and the latency report (#58) shows it.
+- Scores are the model's raw output, not the sigmoid, which rounds clearly irrelevant texts to
+  equal numbers and turns their order into a tie broken by node id.

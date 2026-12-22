@@ -17,10 +17,11 @@ from time import perf_counter
 from sqlalchemy.engine import Connection
 
 from threatlens.config import get_settings
-from threatlens.graph.store import nearest_nodes
+from threatlens.graph.store import chunks_of, nearest_nodes
 from threatlens.retrieval.bm25 import BM25Index
 from threatlens.retrieval.embed import Encoder
 from threatlens.retrieval.fusion import reciprocal_rank_fusion
+from threatlens.retrieval.rerank import Reranker
 
 logger = logging.getLogger(__name__)
 
@@ -55,11 +56,13 @@ class RetrievalConfig:
     `filter_to_target` searches only nodes of the query's `target_kind`. It follows the query
     instead of always meaning techniques, because some questions ask for mitigations or groups.
     `lexical` adds keyword search and fuses the two rankings.
+    `rerank` reorders the first `rerank_candidates` of the ranking with a cross-encoder.
     """
 
     name: str
     filter_to_target: bool = False
     lexical: bool = False
+    rerank: bool = False
 
 
 @dataclass(frozen=True)
@@ -71,6 +74,7 @@ class Resources:
 
     encoder: Encoder
     lexical: BM25Index | None = None
+    reranker: Reranker | None = None
 
 
 @dataclass(frozen=True)
@@ -117,14 +121,26 @@ def retrieve(
     Rankings are fused whole and cut to `limit` at the end. Cutting each one first would let
     `limit` change the order of what is returned.
 
+    Reranking reorders the first `rerank_candidates` of that ranking and is the last step.
+    Nodes below them are never reranked, so they cannot be lifted.
+
     Raises ValueError for a query with no text, which would still encode to a vector and
-    return a normal-looking ranking that means nothing, and for a configuration whose
-    resources were not loaded.
+    return a normal-looking ranking that means nothing, for a configuration whose
+    resources were not loaded, and for a reranked ranking longer than what was reranked:
+    past that point there is no reranker score to order by.
     """
     if not query.text.strip():
         raise ValueError("the query has no text to search for")
     if config.lexical and resources.lexical is None:
         raise ValueError(f"config {config.name} needs a BM25 index, and none was loaded")
+    if config.rerank and resources.reranker is None:
+        raise ValueError(f"config {config.name} needs a reranker, and none was loaded")
+    candidates = get_settings().rerank_candidates if config.rerank else query.limit
+    if query.limit > candidates:
+        raise ValueError(
+            f"config {config.name} reranks {candidates} candidates, "
+            f"so it cannot return a ranking of {query.limit}"
+        )
 
     stages: list[Stage] = []
     started = perf_counter()
@@ -140,7 +156,7 @@ def retrieve(
 
     embedding = resources.encoder.encode([query.text])[0]
     finish("encode", None)
-    depth = None if config.lexical else query.limit
+    depth = None if config.lexical else candidates
     found = nearest_nodes(conn, embedding, depth, query.exclude_ids, kind)
     finish("dense", len(found))
 
@@ -150,6 +166,11 @@ def retrieve(
         rankings = [[node_id for node_id, _ in ranking] for ranking in (found, matched)]
         found = reciprocal_rank_fusion(rankings, get_settings().rrf_k)
         finish("fuse", len(found))
+
+    if config.rerank and resources.reranker is not None:
+        head = chunks_of(conn, [node_id for node_id, _ in found[:candidates]])
+        found = resources.reranker.rank(query.text, head)
+        finish("rerank", len(found))
 
     return RetrievalResult(
         ranking=tuple(RankedNode(node_id, score) for node_id, score in found[: query.limit]),
