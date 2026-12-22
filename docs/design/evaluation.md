@@ -75,7 +75,7 @@ is compared with the best text-only system, not only the weakest.
 | `path_correct` | every hop of the returned path is a stored edge of the expected kind and direction | `path_correct` |
 | `claim_coverage` | fraction of generated claims that carry a citation. Target: 1.0 | `claim_coverage` |
 | `citation_validity` | fraction of citation markers that resolve to the evidence shown. Target: 1.0 | `citation_validity` |
-| `latency_p50/p95` | wall clock, seconds, per query | harness |
+| `latency_p50/p95` | seconds per query inside `retrieve`, the sum of its stages; percentiles interpolate linearly, as numpy does | `latency_report` |
 | `tokens_in/out` | per query, from `response.usage` | harness |
 
 The functions are in `eval/metrics.py` and score one query or answer; the harness averages
@@ -141,6 +141,12 @@ uv run threatlens eval --all --md          # also emit the markdown table for th
 Each run writes: git sha, config values from `config.py`, ATT&CK version, mappings snapshot
 date, per-query results, and the aggregate table. A number without that metadata cannot be
 put in a README.
+
+Each run also writes its latency next to its scores (`eval/latency.py`): p50 and p95 per
+query, and for each stage its p50, p95 and share of all the time, so the table shows where the
+time goes. Loading weights and indexes happens once per run and is not in it. Latency depends
+on the machine, so the run records it too (`describe_machine`: CPU, logical CPUs, torch
+threads, OS, Python and torch versions). Rows are compared on one machine only.
 
 ## Groundedness
 
