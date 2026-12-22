@@ -419,6 +419,19 @@ def all_chunks(conn: Connection) -> list[tuple[str, str, str]]:
     return [(r.node_id, r.kind, r.text) for r in conn.execute(_ALL_CHUNKS)]
 
 
+_CHUNKS_OF = text("""
+    SELECT node_id, text
+    FROM node_chunks
+    WHERE node_id = ANY(:ids)
+    ORDER BY node_id COLLATE "C", chunk_ix
+""")
+
+
+def chunks_of(conn: Connection, node_ids: Collection[str]) -> list[tuple[str, str]]:
+    """The text of every chunk of these nodes, as (node id, text)."""
+    return [(r.node_id, r.text) for r in conn.execute(_CHUNKS_OF, {"ids": list(node_ids)})]
+
+
 # ── derived edges ────────────────────────────────────────────────────────────
 
 _DELETE_DERIVED_CHAINS = text("DELETE FROM edges WHERE kind = 'CHAINS_TO'")

@@ -5,7 +5,8 @@ Six stages. Stage 2 is the differentiator — it is the thing naive vector RAG c
 ## The interface
 
 Configs A–D all go through one function in `retrieval/pipeline.py`, and only `config` changes
-between rows. Today it runs configs A, A′ and B. Each later component adds its own switch to
+between rows. Today it runs configs A, A′ and B, and the reranking that D adds to C. Each
+later component adds its own switch to
 `RetrievalConfig`, and anything it has to load to `Resources`.
 
 ```python
@@ -99,9 +100,18 @@ RRF over ranks, not scores — dense cosine and BM25 scores are not comparable a
 normalizing them is a source of silent bugs. Both rankings are fused whole and cut to `limit`
 afterwards, so asking for a shorter ranking never changes its order.
 
-Then **cross-encoder rerank** the top ~50 fused candidates with `bge-reranker-base`, keep
-top-N (default 12) as the evidence set. The reranker is the slowest CPU component; cap the
-candidate count and cache by `(query, node_id)`.
+Then **cross-encoder rerank** the first `rerank_candidates` (default 50) with
+`bge-reranker-base`, pinned to a commit like the embedding model (D29):
+
+- A node scores as its best chunk, as in dense and keyword search, so every chunk of every
+  candidate is scored. Scores are the model's raw output: the sigmoid rounds clearly
+  irrelevant texts to equal numbers, which would turn their order into a tie.
+- Reranking reorders; it never shortens the ranking. The ranking stays `limit` long, the
+  same for every row, and `evidence_top_n` (default 12) is applied when evidence is chosen for
+  an answer, outside `retrieve`. A `limit` above `rerank_candidates` is refused, because past
+  the reranked nodes there is no reranker score to order by.
+- The reranker is the slowest CPU component. Scores are cached by `(query, node_id)` in the
+  loaded `Reranker`, so a repeated query costs nothing.
 
 ## Stage 5 — Agentic loop
 

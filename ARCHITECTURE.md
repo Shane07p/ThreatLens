@@ -57,7 +57,7 @@ and out-of-scope is never counted as loss.
 | Module | Entry points | Notes |
 |---|---|---|
 | `schema.sql` | applied by `init_schema` | Idempotent DDL. `edges` keyed on `(src, dst, kind)`. |
-| `store.py` | `upsert_nodes`, `upsert_edges`, `get_node`, `neighbors`, `nearest_nodes`, `record_ingest_run` | Every write is an upsert. |
+| `store.py` | `upsert_nodes`, `upsert_edges`, `get_node`, `neighbors`, `nearest_nodes`, `chunks_of`, `record_ingest_run` | Every write is an upsert. |
 | `traverse.py` | `traverse`, `chains`, `Hop` | Level-by-level walk up to `max_depth`, keeping only the cheapest `node_budget` routes at each level; returns the cheapest route per node. The budget bounds the work, not just the output (D20). |
 
 **Invariant:** no SQL anywhere else; no string-built SQL here.
@@ -67,9 +67,11 @@ and out-of-scope is never counted as loss.
 real weights load.
 `pipeline.py`: `retrieve`, the one entry point every configuration goes through, with
 `RetrievalQuery` in and `RetrievalResult` out. It runs vector search today, over every
-kind of node or only the kind asked for, and optionally fuses it with keyword search.
+kind of node or only the kind asked for, optionally fuses it with keyword search, and
+optionally reranks the first candidates.
 `bm25.py`: `BM25Index`, `load_bm25_index`, `tokenize`. `fusion.py`: `reciprocal_rank_fusion`.
-Graph retrieval and reranking are planned.
+`rerank.py`: `Reranker`, `load_reranker` as the only place the cross-encoder's weights load.
+Graph retrieval is planned.
 
 **Invariant:** no LangChain or LangGraph imports, and no database writes.
 
