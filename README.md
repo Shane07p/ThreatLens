@@ -73,8 +73,7 @@ LangChain/LangGraph for the agent layer only · Typer
 git clone https://github.com/Shane07p/ThreatLens.git
 cd ThreatLens
 
-uv sync --all-groups           # preferred
-# pip install -r requirements.txt   # if you'd rather not use uv
+uv sync --all-groups
 ```
 
 `uv add <package>` to add a dependency — never `pip install` into the project

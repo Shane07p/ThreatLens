@@ -20,7 +20,7 @@ Full environment notes, API keys, and troubleshooting:
 [docs/conventions/setup.md](docs/conventions/setup.md).
 
 Dependencies are added with `uv add`, never `pip install` — `uv.lock` is exactly what CI
-installs. `requirements.txt` exists for pip users and is not authoritative.
+installs. There is no `requirements.txt`: uv is the only supported workflow.
 
 ## Make a change
 
