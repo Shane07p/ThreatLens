@@ -78,6 +78,8 @@ Graph retrieval and reranking are planned.
 `claim_coverage`, `citation_validity` — pure functions that score one query or answer.
 `wilson_interval` and `bootstrap_interval` give the 95% interval over all queries. The
 harness, the config matrix, and the frozen holdout are planned.
+`groundedness.py`: `split_claims` and `structural_groundedness` check an answer's citations
+against its evidence with no model, and name the claims and citations that fail.
 
 ## Cross-cutting concerns
 

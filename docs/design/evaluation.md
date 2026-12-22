@@ -148,7 +148,12 @@ Two layers, cheap first:
 
 1. **Structural (free, deterministic):** every claim carries a citation (`claim_coverage`)
    and every citation marker resolves to a node id in the evidence set
-   (`citation_validity`). Runs in the fast test suite.
+   (`citation_validity`). Runs in the fast test suite. `structural_groundedness` in
+   `eval/groundedness.py` reads both off the answer as the model wrote it, and names the
+   uncited claims and unresolved citations, so a score below 1.0 points at what to fix. A
+   citation is a marker `[^technique:T1190]`; a claim is a sentence or a list item.
+   Headings and a line ending in a colon that introduces a list are not claims. Every marker
+   counts towards validity, wherever it stands.
 2. **Semantic (LLM, `-m eval`):** does the cited node actually support the claim? A judge
    prompt over a sample of ~50 answers. Optionally RAGAS faithfulness for a second opinion.
 
