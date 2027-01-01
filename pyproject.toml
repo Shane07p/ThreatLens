@@ -15,7 +15,7 @@ dependencies = [
     "sqlalchemy>=2.1.10",
     "stix2>=3.0.2",
     "tenacity>=9.2.1",
-    "typer>=0.29.3",
+    "typer>=0.29.5",
 ]
 
 [project.scripts]
@@ -37,14 +37,14 @@ exclude = ["**/AGENTS.md"]
 [dependency-groups]
 dev = [
     "diff-cover>=11.0.5",
-    "hypothesis>=6.170.32",
+    "hypothesis>=6.179.0",
     "mutmut>=3.10.0",
-    "mypy>=2.4.1",
+    "mypy>=2.5.0",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "pytest-timeout>=2.3",
-    "ruff>=0.17.6",
+    "ruff>=0.17.8",
 ]
 
 [tool.pytest.ini_options]
